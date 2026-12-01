@@ -1,4 +1,9 @@
 # PTP Operator
+
+## Secure event APIs on 5.0
+
+Event API authentication defaults off. Enable mTLS and bearer-token authentication for production. With event publishing enabled, deploy the matching CEPv1 operator with `make deploy SECURED=true ENABLE_EVENT_AUTH=true` and deploy the example consumer from `cloud-event-proxy` with `make deploy-consumer SECURED=true`. The consumer dials the node-specific Service and verifies the shared publisher serving certificate. The operator merges the public client issuer CA into its managed trust bundle. Restart the CEPv1 publisher after changing mounted trust or credentials.
+
 ## Table of Contents
 
 - [PTP Operator](#ptp-operator)

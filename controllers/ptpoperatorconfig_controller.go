@@ -399,17 +399,10 @@ func (r *PtpOperatorConfigReconciler) syncEventAuth(ctx context.Context, data *r
 	return nil
 }
 
-// syncEventCABundle maintains the combined trust anchor the event publisher uses
-// to verify mTLS peer certificates. The ptp-event-publisher-service-ca ConfigMap
-// carries the service.beta.openshift.io/inject-cabundle annotation, so the
-// OpenShift Service CA operator writes service-ca.crt into it (trusting the
-// server certificate and any Service CA-signed client certs). A consumer that
-// presents a client certificate signed by its own CA - e.g. an out-of-cluster
-// test consumer - cannot use a Service CA-issued client cert (Service CA serving
-// certs are serverAuth-only), so its CA must also be trusted. That CA is
-// published out-of-band into the optional ptp-event-publisher-client-ca
-// ConfigMap; this function folds it together with service-ca.crt into the
-// operator-owned ca-bundle.crt key that cloud-event-proxy loads via caCertPath.
+// syncEventCABundle combines the injected Service CA for serving identities with
+// approved issuers of clientAuth certificates. Credential provisioning writes
+// the public client CA to ptp-event-publisher-client-ca. The publisher reads
+// the resulting ca-bundle.crt through caCertPath.
 //
 // The Service CA input and derived output deliberately use different ConfigMaps.
 // This gives each controller exclusive ownership and prevents the Service CA
@@ -442,8 +435,7 @@ func (r *PtpOperatorConfigReconciler) syncEventCABundle(ctx context.Context) err
 		return fmt.Errorf("failed to get event CA bundle output configmap: %v", err)
 	}
 
-	// Fold in an optional externally-supplied client CA (e.g. a test consumer's
-	// clientAuth CA). Absent -> mTLS still works for Service CA-signed clients.
+	// Add approved client issuers when present. The Service CA issues serving certificates.
 	clientCA := &corev1.ConfigMap{}
 	err := r.Get(ctx, types.NamespacedName{
 		Namespace: names.Namespace, Name: names.EventPublisherClientCAConfigMapName}, clientCA)
