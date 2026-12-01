@@ -185,8 +185,9 @@ spec:
             name: ptp-event-publisher-ca-bundle
         # clientAuth cert the publisher presents on the outbound push leg. The
         # Service CA cannot mint clientAuth certs, so this secret is supplied
-        # out-of-band and mounted optionally: when absent the daemon still starts
-        # and pushes authenticate with the ServiceAccount bearer token alone.
+        # out-of-band and mounted optionally. The daemon and inbound HTTPS can
+        # start without it. Restart the proxy after provisioning the keypair
+        # to enable outbound mTLS callbacks.
         - name: client-certs
           secret:
             secretName: ptp-event-publisher-client-tls

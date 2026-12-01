@@ -64,9 +64,8 @@ spec:
 # (serviceAccountToken, always mounted) and - when the optional
 # ptp-event-publisher-client-tls secret is provisioned - the clientAuth cert at
 # clientCertPath/clientKeyPath. The Service CA mints serverAuth-only certs, so the
-# serving cert cannot be reused as a client cert; when the client-tls secret is
-# absent these paths simply do not resolve and the push falls back to bearer-token
-# auth only. caCertPath doubles as the RootCAs used to verify the consumer's
+# serving cert cannot be reused as a client cert. Missing callback credentials
+# block outbound mTLS callbacks. caCertPath supplies the roots used to verify the consumer's
 # server certificate on that push.
 apiVersion: v1
 kind: ConfigMap
@@ -91,7 +90,8 @@ data:
       "serviceAccountName": "linuxptp-daemon",
       "serviceAccountToken": "/var/run/secrets/kubernetes.io/serviceaccount/token",
       "tlsMinVersion": "{{.TLSMinVersion}}",
-      "tlsCipherSuites": {{.TLSCipherSuitesJSON}}
+      "tlsCipherSuites": {{.TLSCipherSuitesJSON}},
+      "tlsGroups": {{.TLSGroupsJSON}}
     }
 ---
 # Allows the linuxptp-daemon ServiceAccount (under which cloud-event-proxy runs)

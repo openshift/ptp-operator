@@ -691,7 +691,10 @@ const legacyCipherSuites = "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256," +
 // the cluster-wide TLS profile is used. When nil (legacy), the hardcoded cipher
 // suites from before cluster TLS profile support (PR #189) are used.
 func (r *PtpOperatorConfigReconciler) setTLSTemplateData(data *render.RenderData) {
+	data.Data["TLSGroupsJSON"] = "[]"
 	if r.TLSProfileSpec != nil {
+		groups, _ := json.Marshal(r.TLSProfileSpec.Groups) // TLSGroup is a string enum.
+		data.Data["TLSGroupsJSON"] = string(groups)
 		ianaCiphers := libgocrypto.OpenSSLToIANACipherSuites(r.TLSProfileSpec.Ciphers)
 		data.Data["TLSMinVersion"] = string(r.TLSProfileSpec.MinTLSVersion)
 		data.Data["TLSCipherSuites"] = strings.Join(ianaCiphers, ",")

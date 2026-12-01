@@ -48,6 +48,7 @@ func authRenderData() *render.RenderData {
 	data := makeTestRenderData()
 	data.Data["TLSMinVersion"] = ""
 	data.Data["TLSCipherSuitesJSON"] = "[]"
+	data.Data["TLSGroupsJSON"] = "[]"
 	return data
 }
 
@@ -340,6 +341,7 @@ func TestEventAuthEnabled(t *testing.T) {
 	data.Data["TLSMinVersion"] = string(profile.MinTLSVersion)
 	data.Data["TLSCipherSuites"] = strings.Join(ianaCiphers, ",")
 	data.Data["TLSCipherSuitesJSON"] = ciphersToJSONArray(ianaCiphers)
+	data.Data["TLSGroupsJSON"] = `["X25519"]`
 	data.Data["EnableEventAuth"] = true
 
 	// Sidecar must reference the auth config.
@@ -360,6 +362,7 @@ func TestEventAuthEnabled(t *testing.T) {
 			d, ok := o.Object["data"].(map[string]interface{})
 			assert.True(t, ok)
 			cfgJSON = d["config.json"].(string)
+			assert.Contains(t, cfgJSON, `"tlsGroups": ["X25519"]`)
 		}
 	}
 	assert.True(t, kinds["ConfigMap/ptp-event-publisher-ca-bundle"])
