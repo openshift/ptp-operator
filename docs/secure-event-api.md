@@ -8,7 +8,8 @@ and OAuth (TokenReview).
 ```sh
 make deploy SECURED=true ENABLE_EVENT_AUTH=true \
   IMG=quay.io/your-account/ptp-operator:dev \
-  SIDECAR_EVENT_IMAGE=quay.io/your-account/linuxptp-daemon:dev
+  LINUXPTP_DAEMON_IMAGE=quay.io/your-account/linuxptp-daemon:dev \
+  SIDECAR_EVENT_IMAGE=quay.io/your-account/cloud-event-proxy:dev
 ```
 
 The sidecar image must contain the native CEPv2 binary at
@@ -19,8 +20,7 @@ EventConfig enablement gate.
 The operator creates the serving-cert Service, auth config, TokenReview RBAC and
 trust resources. An external issuer/consumer setup supplies clientAuth keypairs
 and publishes only its public CA to ptp-event-publisher-client-ca. Run the
-event-consumer secured setup to provision both traffic directions. Required
-client credentials must exist before the secured daemon can start.
+event-consumer secured setup to provision both traffic directions. The daemon can serve HTTPS before its optional outbound client Secret exists. The matching publisher requires a usable client keypair to send mTLS callbacks.
 
 Each existing `ptp-event-publisher-service-<short-node>` Service requests its own
 Service CA certificate in `ptp-event-publisher-server-tls-<short-node>`. The
@@ -48,9 +48,8 @@ the operator admission server to be available.
 This isolates the mounted **serving keys**, not all workload privileges. The
 publisher's outbound client certificate remains shared, and existing privileged
 containers and ServiceAccount permissions are unchanged. The matching CEPv2
-publisher watches the mounted CA and keypairs, validates each complete snapshot,
-and reloads valid serving and outbound credentials in place. It retains the
-previous snapshot when a rotation is incomplete or invalid. A publisher image
+publisher watches the mounted CA and keypairs, reloads valid inbound material in place,
+and disables callbacks if the outbound identity is missing or unusable. An invalid serving keypair or CA update retains the previous snapshot. A publisher image
 without live TLS reload support requires a daemon pod restart after certificate
 or CA changes. Adding a node no longer changes the DaemonSet's certificate volume
 template or rolls existing pods.
