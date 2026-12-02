@@ -11,11 +11,13 @@ endif
 # - use environment variables to overwrite this value (e.g export VERSION=0.0.2)
 VERSION ?= 5.1
 
-# SECURED enables mTLS + TokenReview on the event-publisher O-RAN v2 APIs.
-# Keep auth opt-in until secured CEPv2 CI is integrated and passing.
-# Honored equally as a make variable or an environment variable.
-SECURED ?= false
-ENABLE_EVENT_AUTH ?= $(if $(filter true,$(SECURED)),true,false)
+# SECURED is the deployment switch for mTLS and TokenReview.
+# Preserve ENABLE_EVENT_AUTH for existing callers that omit SECURED.
+ifneq ($(origin SECURED),undefined)
+override ENABLE_EVENT_AUTH := $(if $(filter true,$(SECURED)),true,false)
+else
+ENABLE_EVENT_AUTH ?= false
+endif
 
 # CHANNELS define the bundle channels used in the bundle.
 # Add a new line here if you would like to change its default config. (E.g CHANNELS = "preview,fast,stable")
@@ -210,13 +212,8 @@ endif
 	$(call kustomize_build,default) | $(call APPLY_CMD,deploy-default); \
 	$(call kustomize_build,custom) | $(call APPLY_CMD,deploy-custom)
 
-deploy-secured: ## Deploy with mTLS + OAuth enabled on the event-publisher APIs (convenience for SECURED=true make deploy).
-	# Pass ENABLE_EVENT_AUTH=true explicitly, not just SECURED=true: when a local
-	# .env is present the top-level `export` propagates its ENABLE_EVENT_AUTH value
-	# into this recursive make, where the `?=` default can no longer recompute it
-	# from SECURED. A command-line override is the only assignment that always wins,
-	# so secured deploys can never silently inherit ENABLE_EVENT_AUTH=false.
-	$(MAKE) deploy SECURED=true ENABLE_EVENT_AUTH=true
+deploy-secured: ## Deploy with mTLS and TokenReview enabled on the event publisher.
+	$(MAKE) deploy SECURED=true
 
 undeploy: ## Undeploy controller from the K8s cluster specified in ~/.kube/config. Set FREE_RUN=1 to render to FREE_RUN_DIR instead of deleting.
 ifeq ($(FREE_RUN),1)
@@ -275,7 +272,7 @@ endif
 ENV_YAML_BACKUP := config/manager/env.yaml.bak
 
 .PHONY: update-env-yaml
-update-env-yaml: ## Update config/manager/env.yaml with image variables if provided (creates backup). SECURED=true also renders ENABLE_EVENT_AUTH=true.
+update-env-yaml: ## Update config/manager/env.yaml with image and event authentication settings.
 	@if [ -n "$(LINUXPTP_DAEMON_IMAGE)$(KUBE_RBAC_PROXY_IMAGE)$(SIDECAR_EVENT_IMAGE)$(ENABLE_EVENT_AUTH)" ]; then \
 		cp config/manager/env.yaml $(ENV_YAML_BACKUP); \
 		if [ -n "$(LINUXPTP_DAEMON_IMAGE)" ]; then \
