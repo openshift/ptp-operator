@@ -49,6 +49,7 @@ import (
 	exports "github.com/redhat-cne/ptp-listener-exports"
 	ptpEvent "github.com/redhat-cne/sdk-go/pkg/event/ptp"
 	"github.com/redhat-cne/sdk-go/pkg/pubsub"
+	sdktypes "github.com/redhat-cne/sdk-go/pkg/types"
 	k8sv1 "k8s.io/api/core/v1"
 )
 
@@ -1461,9 +1462,10 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 			freerun := ClockClassFreerun          // 248
 			locked := int(fbprotocol.ClockClass6) // 6
 			var (
-				nic1, nic2 ptptesthelper.NICInfo
-				nodeName   string
-				evCtx      bcEventContext
+				nic1, nic2          ptptesthelper.NICInfo
+				nodeName            string
+				evCtx               bcEventContext
+				configChangeStarted time.Time
 			)
 
 			BeforeAll(func() {
@@ -1489,6 +1491,9 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				Expect(secondaryPtpConfig).ToNot(BeNil(), "Secondary PtpConfig not found for dual NIC")
 				nic2 = ptptesthelper.DiscoverNICInfo(*secondaryPtpConfig, nodeName, "NIC-2")
 
+				evCtx = startBCClockClassEvents(nodeName, false)
+				configChangeStarted = time.Now()
+
 				By("Updating BC configs in-place: gmCapable 0 -> gmCapable 1 + clockClass 248")
 				originalNic1Conf := ptptesthelper.EnableGMCapableInPlace(nic1.PtpConfigName)
 				originalNic2Conf := ptptesthelper.EnableGMCapableInPlace(nic2.PtpConfigName)
@@ -1500,8 +1505,6 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				By("Waiting for PTP daemon to apply gmCapable=1 config")
 				ptptesthelper.WaitForConfigContent(fullConfig, nic1.ConfigPath(), "gmCapable 1")
 				ptptesthelper.WaitForConfigContent(fullConfig, nic2.ConfigPath(), "gmCapable 1")
-
-				evCtx = setupBCClockClassEvents(nodeName)
 			})
 
 			AfterAll(func() {
@@ -1514,7 +1517,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				if !evCtx.available {
 					Skip("PTP events not available")
 				}
-				waitForClockClassViaEvent(evCtx.subs, nic1.SlaveIf, locked, eventTimeout)
+				waitForClockClassViaEvents(evCtx.subs, locked, eventTimeout, configChangeStarted, nic1.SlaveIf, nic2.SlaveIf)
 			})
 			It("Step 1: NIC-1 reports clockClass 6 via metrics", func() {
 				ptptesthelper.VerifyNICClockClass(fullConfig, nic1, locked, true)
@@ -6242,24 +6245,45 @@ func waitForStateAndCC(subs event.Subscriptions, state ptpEvent.SyncState, cc in
 // expected class is observed on the cloud-event CLOCKCLASS channel, or fails at
 // timeout. It reads only the cloud-event pipeline (no metrics).
 func waitForClockClassViaEvent(subs event.Subscriptions, iface string, cc int, timeout time.Duration) {
+	waitForClockClassViaEvents(subs, cc, timeout, time.Time{}, iface)
+}
+
+func waitForClockClassViaEvents(subs event.Subscriptions, cc int, timeout time.Duration, since time.Time, ifaces ...string) {
+	pending := slices.Clone(ifaces)
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
-	for {
+	for len(pending) > 0 {
 		select {
 		case <-deadline.C:
-			Fail(fmt.Sprintf("Timed out waiting for clockClass %d on %s via cloud events", cc, iface))
+			Fail(fmt.Sprintf("Timed out waiting for clockClass %d on %s via cloud events", cc, strings.Join(pending, ", ")))
 			return
 		case ev := <-subs.CLOCKCLASS:
+			if !since.IsZero() {
+				var timestamp time.Time
+				switch t := ev[exports.EventTimeStamp].(type) {
+				case time.Time:
+					timestamp = t
+				case *sdktypes.Timestamp:
+					if t != nil {
+						timestamp = t.Time
+					}
+				}
+				if timestamp.Before(since) {
+					continue
+				}
+			}
 			if res, ok := processEvent(ptpEvent.PtpClockClassChange, ev); ok {
-				if raw, ok2 := event.ValueByInterfaceAndDataType(res.Values, iface, "metric"); ok2 {
-					if v, ok3 := raw.(float64); ok3 {
+				pending = slices.DeleteFunc(pending, func(iface string) bool {
+					raw, _ := event.ValueByInterfaceAndDataType(res.Values, iface, "metric")
+					if v, ok := raw.(float64); ok {
 						if int(v) == cc {
 							fmt.Fprintf(GinkgoWriter, "ClockClass %d on %s observed via cloud events\n", cc, iface)
-							return
+							return true
 						}
 						failOnBadValue(strconv.Itoa(int(v)), strconv.Itoa(cc), "248", "clockClass via cloud events")
 					}
-				}
+					return false
+				})
 			}
 		// Drain the channels we don't need. PubSub.Publish sends blockingly from a
 		// single monitor goroutine, so an undrained GNSS/LOCKSTATE channel would
@@ -6465,6 +6489,10 @@ func correlatePhc2sysReverseSync(pod *v1core.Pod, since time.Time) {
 // DeferCleanup for all resources. Returns a bcEventContext; if any setup
 // step fails the available flag is false and event checks become no-ops.
 func setupBCClockClassEvents(nodeName string) bcEventContext {
+	return startBCClockClassEvents(nodeName, true)
+}
+
+func startBCClockClassEvents(nodeName string, replayInitial bool) bcEventContext {
 	ctx := bcEventContext{}
 	if !event.Enable() {
 		return ctx
@@ -6491,6 +6519,8 @@ func setupBCClockClassEvents(nodeName string) bcEventContext {
 		logrus.Warnf("Could not start event monitoring: %s; skipping event checks", monErr)
 	} else {
 		ctx.available = true
+	}
+	if ctx.available && replayInitial {
 		missing, pushErr := event.PushInitialEvents([]string{
 			string(ptpEvent.GnssStateChange),
 			string(ptpEvent.PtpClockClassChange),
