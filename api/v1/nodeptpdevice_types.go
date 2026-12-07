@@ -45,9 +45,9 @@ type PtpDevice struct {
 	// +optional
 	Name string `json:"name,omitempty"`
 
-	// Alias is the name assigned to this port by linuxptp-daemon.
+	// PHCAlias is the name assigned to this port by linuxptp-daemon.
 	// +optional
-	Alias string `json:"alias,omitempty"`
+	PHCAlias string `json:"phcAlias,omitempty"`
 
 	// Profile is the PTP profile associated with the device.
 	// This profile defines the PTP configuration settings for the device.
