@@ -45,7 +45,9 @@ type PtpDevice struct {
 	// +optional
 	Name string `json:"name,omitempty"`
 
-	// PHCAlias is the name assigned to this port by linuxptp-daemon.
+	// PHCAlias identifies the PTP hardware clock (PHC) associated with this device.
+	// Ports that share a PHC can have the same alias.
+	// The daemon uses the interface name when no alias is available.
 	// +optional
 	PHCAlias string `json:"phcAlias,omitempty"`
 

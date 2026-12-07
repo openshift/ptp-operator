@@ -138,7 +138,9 @@ spec:
                 items:
                   properties:
                     phcAlias:
-                      description: PHCAlias is the name assigned to this port by linuxptp-daemon.
+                      description: PHCAlias identifies the PTP hardware clock (PHC) associated with this device.
+                      Ports that share a PHC can have the same alias.
+                      The daemon uses the interface name when no alias is available.
                       type: string
                     hardwareInfo:
                       description: HardwareInfo contains detailed hardware identification
