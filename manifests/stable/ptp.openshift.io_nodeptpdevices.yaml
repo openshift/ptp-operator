@@ -137,11 +137,6 @@ spec:
                   This struct contains information about the device, including its name and profile.
                 items:
                   properties:
-                    phcAlias:
-                      description: PHCAlias identifies the PTP hardware clock (PHC) associated with this device.
-                      Ports that share a PHC can have the same alias.
-                      The daemon uses the interface name when no alias is available.
-                      type: string
                     hardwareInfo:
                       description: HardwareInfo contains detailed hardware identification
                         information for the device.
@@ -216,6 +211,12 @@ spec:
                       description: |-
                         Name is the name of the PTP device.
                         It is a unique identifier for the device.
+                      type: string
+                    phcAlias:
+                      description: |-
+                        PHCAlias identifies the PTP hardware clock (PHC) associated with this device.
+                        Ports that share a PHC can have the same alias.
+                        The daemon uses the interface name when no alias is available.
                       type: string
                     profile:
                       description: |-
