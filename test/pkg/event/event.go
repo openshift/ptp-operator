@@ -594,8 +594,9 @@ func GetCloudEventProxyImageFromPod() (image string, err error) {
 	return image, fmt.Errorf("could find a cloud-event-proxy sidecar in ptp-daemon pods, cannot get cloud-event-proxy image")
 }
 
-// returns last Regex match in the logs for a given pod
-func MonitorPodLogsRegex() (term chan bool, err error) {
+// MonitorPodLogsRegex opens a consumer log stream and publishes matching events.
+// The context controls both stream setup and the lifetime of the request.
+func MonitorPodLogsRegex(ctx context.Context) (term chan bool, err error) {
 	namespace := ConsumerNamespace
 	podName := ConsumerPodName
 	containerName := ConsumerContainerName
@@ -607,7 +608,7 @@ func MonitorPodLogsRegex() (term chan bool, err error) {
 		TailLines: &count,
 	}
 	podLogRequest := testclient.Client.CoreV1().Pods(namespace).GetLogs(podName, &podLogOptions)
-	stream, err := podLogRequest.Stream(context.TODO())
+	stream, err := podLogRequest.Stream(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("could not retrieve log in ns=%s pod=%s: %w", namespace, podName, err)
 	}

@@ -1491,8 +1491,18 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				Expect(secondaryPtpConfig).ToNot(BeNil(), "Secondary PtpConfig not found for dual NIC")
 				nic2 = ptptesthelper.DiscoverNICInfo(*secondaryPtpConfig, nodeName, "NIC-2")
 
-				evCtx = startBCClockClassEvents(nodeName, false)
-				configChangeStarted = time.Now()
+				monitorCtx, cancelMonitor := context.WithCancel(context.Background())
+				DeferCleanup(cancelMonitor)
+				// Bound startup without expiring the stream during later test steps.
+				startupTimer := time.AfterFunc(eventTimeout, cancelMonitor)
+				defer startupTimer.Stop()
+				evCtx = startBCClockClassEvents(monitorCtx, nodeName, false)
+				Expect(startupTimer.Stop()).To(BeTrue(), "event monitor setup exceeded %s", eventTimeout)
+				if evCtx.available {
+					// The daemon stamps events using its node's clock.
+					configChangeStarted, err = pods.GetNodeTime(client.Client, fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName)
+					Expect(err).NotTo(HaveOccurred(), "read PTP daemon clock before reconfiguration")
+				}
 
 				By("Updating BC configs in-place: gmCapable 0 -> gmCapable 1 + clockClass 248")
 				originalNic1Conf := ptptesthelper.EnableGMCapableInPlace(nic1.PtpConfigName)
@@ -1689,7 +1699,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 
 				By("Listening for events delivered to the subscribed consumer")
 				event.InitPubSub()
-				term, monErr := event.MonitorPodLogsRegex()
+				term, monErr := event.MonitorPodLogsRegex(context.Background())
 				Expect(monErr).ToNot(HaveOccurred(), "could not start listening to events")
 				DeferCleanup(func() { stopMonitor(term) })
 
@@ -2194,7 +2204,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				})
 				time.Sleep(10 * time.Second)
 				event.InitPubSub()
-				term, monErr := event.MonitorPodLogsRegex()
+				term, monErr := event.MonitorPodLogsRegex(context.Background())
 				Expect(monErr).ToNot(HaveOccurred(), "could not start listening to events")
 				DeferCleanup(func() { stopMonitor(term) })
 
@@ -3449,7 +3459,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				const incomingEventsBuffer = 100
 				subs, cleanup := event.SubscribeToGMChangeEvents(incomingEventsBuffer, true, 60*time.Second)
 				DeferCleanup(cleanup)
-				term, monErr := event.MonitorPodLogsRegex()
+				term, monErr := event.MonitorPodLogsRegex(context.Background())
 				Expect(monErr).ToNot(HaveOccurred(), "could not start listening to events")
 				DeferCleanup(func() { stopMonitor(term) })
 
@@ -3551,7 +3561,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				defer cleanup()
 
 				// Start log monitor once
-				term, err := event.MonitorPodLogsRegex()
+				term, err := event.MonitorPodLogsRegex(context.Background())
 				defer func() { stopMonitor(term) }()
 				Expect(err).ToNot(HaveOccurred(), "could not start listening to events")
 
@@ -3581,7 +3591,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				enableGNSSViaSignalRequirements(fullConfig)
 
 				//Phase 2 verify GNSS recovery events
-				term2, err2 := event.MonitorPodLogsRegex()
+				term2, err2 := event.MonitorPodLogsRegex(context.Background())
 				defer func() { stopMonitor(term2) }()
 				Expect(err2).ToNot(HaveOccurred(), "could not start listening to events")
 				By("Waiting for GNSS recovery to LOCKED state via clock class metrics")
@@ -3912,7 +3922,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				subs, cleanup := event.SubscribeToGMChangeEvents(incomingEventsBuffer, true, 60*time.Second)
 				defer cleanup()
 
-				term, err := event.MonitorPodLogsRegex()
+				term, err := event.MonitorPodLogsRegex(context.Background())
 				defer func() { stopMonitor(term) }()
 				Expect(err).ToNot(HaveOccurred(), "could not start listening to events")
 
@@ -3933,7 +3943,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				verifyEvent(events[ptpEvent.PtpStateChange], ptpEvent.HOLDOVER)
 				stopMonitor(term)
 
-				term2, err2 := event.MonitorPodLogsRegex()
+				term2, err2 := event.MonitorPodLogsRegex(context.Background())
 				defer func() { stopMonitor(term2) }()
 				Expect(err2).ToNot(HaveOccurred())
 
@@ -4136,7 +4146,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				subs, cleanup := event.SubscribeToGMChangeEvents(incomingEventsBuffer, true, 60*time.Second)
 				defer cleanup()
 
-				term, err := event.MonitorPodLogsRegex()
+				term, err := event.MonitorPodLogsRegex(context.Background())
 				defer func() { stopMonitor(term) }()
 				Expect(err).ToNot(HaveOccurred(), "could not start listening to events")
 
@@ -4171,7 +4181,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				verifyEvent(events[ptpEvent.PtpStateChange], ptpEvent.HOLDOVER)
 				stopMonitor(term)
 
-				term2, err2 := event.MonitorPodLogsRegex()
+				term2, err2 := event.MonitorPodLogsRegex(context.Background())
 				defer func() { stopMonitor(term2) }()
 				Expect(err2).ToNot(HaveOccurred())
 
@@ -6409,7 +6419,7 @@ func setupOsClockSyncStateEvents(nodeName string) osClockEventContext {
 	event.InitPubSub()
 	const incomingEventsBuffer = 100
 	ch, subscriberID := event.PubSub.Subscribe(string(ptpEvent.OsClockSyncStateChange), incomingEventsBuffer)
-	termMonitor, monErr := event.MonitorPodLogsRegex()
+	termMonitor, monErr := event.MonitorPodLogsRegex(context.Background())
 	if monErr != nil {
 		logrus.Warnf("Could not start event monitoring: %s; skipping OsClockSyncStateChange checks", monErr)
 		event.PubSub.Unsubscribe(string(ptpEvent.OsClockSyncStateChange), subscriberID)
@@ -6489,10 +6499,10 @@ func correlatePhc2sysReverseSync(pod *v1core.Pod, since time.Time) {
 // DeferCleanup for all resources. Returns a bcEventContext; if any setup
 // step fails the available flag is false and event checks become no-ops.
 func setupBCClockClassEvents(nodeName string) bcEventContext {
-	return startBCClockClassEvents(nodeName, true)
+	return startBCClockClassEvents(context.Background(), nodeName, true)
 }
 
-func startBCClockClassEvents(nodeName string, replayInitial bool) bcEventContext {
+func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replayInitial bool) bcEventContext {
 	ctx := bcEventContext{}
 	if !event.Enable() {
 		return ctx
@@ -6514,7 +6524,7 @@ func startBCClockClassEvents(nodeName string, replayInitial bool) bcEventContext
 	// that push and the first attempt would wait a full timeout for a state
 	// that is already LOCKED.
 	ctx.subs, eventCleanup = event.SubscribeToGMChangeEvents(100, false, 0)
-	termMonitor, monErr := event.MonitorPodLogsRegex()
+	termMonitor, monErr := event.MonitorPodLogsRegex(monitorCtx)
 	if monErr != nil {
 		logrus.Warnf("Could not start event monitoring: %s; skipping event checks", monErr)
 	} else {

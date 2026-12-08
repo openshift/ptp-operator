@@ -4,6 +4,7 @@
 package test
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -377,7 +378,7 @@ func testSyncState(soakTestConfig ptptestconfig.SoakTestConfig, fullConfig testc
 	if i == maxPushInitialEventAttempts {
 		Fail(fmt.Sprintf("could not push initial event, err=%s", err))
 	}
-	term, err := event.MonitorPodLogsRegex()
+	term, err := event.MonitorPodLogsRegex(context.Background())
 	if err != nil {
 		Fail(fmt.Sprintf("could not start listening to events, err=%s", err))
 	}
