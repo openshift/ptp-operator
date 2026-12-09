@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg"
@@ -69,6 +70,19 @@ func ExecCommand(cs *testclient.ClientSet, mergeOutput bool, pod *corev1.Pod, co
 	}
 
 	return stdoutBuf, stderrBuf, nil
+}
+
+// GetNodeTime reads the node's wall clock from the specified pod container.
+func GetNodeTime(cs *testclient.ClientSet, pod *corev1.Pod, containerName string) (time.Time, error) {
+	stdout, _, err := ExecCommand(cs, false, pod, containerName, []string{"date", "-u", "+%Y-%m-%dT%H:%M:%S.%NZ"})
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read node time: %w", err)
+	}
+	nodeTime, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(stdout.String()))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("parse node time: %w", err)
+	}
+	return nodeTime, nil
 }
 
 // returns true if the pod passed as paremeter is running on the node selected by the label passed as a parameter.
