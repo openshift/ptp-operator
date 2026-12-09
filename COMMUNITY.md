@@ -1,6 +1,6 @@
 # Community meetings
 ## Schedule
-TIME: 09:00 MT/16:00 GMT every wednesday
+See the agenda for meeting time and dates. 
 ## Link
 https://meet.jit.si/k8snetworkplumbingwg-ptp
 ## Agenda
