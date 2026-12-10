@@ -21,6 +21,23 @@ trust resources. An external issuer/consumer setup supplies clientAuth keypairs
 and publishes only its public CA to ptp-event-publisher-client-ca. Run the
 event-consumer secured setup to provision both traffic directions. The daemon can serve HTTPS before its optional outbound client Secret exists. The matching publisher requires a usable client keypair to send mTLS callbacks.
 
+### Consumer callback address
+
+For push delivery, expose the callback as Service `consumer-events-subscription-service`
+in namespace `cloud-events`. The publisher accepts either of these hostnames in
+the subscription's HTTPS callback URL:
+
+- `consumer-events-subscription-service.cloud-events.svc`
+- `consumer-events-subscription-service.cloud-events.svc.cluster.local`
+
+Choose a hostname covered by the callback server's certificate. The operator
+sets these two names in `allowedCallbackHosts` to restrict where the publisher
+can send authenticated notifications. A different Service name or namespace
+requires a change to the operator's allowlist template. The consumer Deployment
+and Pod names can be chosen independently.
+
+### Publisher serving certificates
+
 Each existing `ptp-event-publisher-service-<short-node>` Service requests its own
 Service CA certificate in `ptp-event-publisher-server-tls-<short-node>`. The
 operator labels daemon pods with their node identity so each Service selects
