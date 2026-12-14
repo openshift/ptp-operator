@@ -160,7 +160,7 @@ run: manifests generate fmt vet ## Run a controller from your host.
 	go run ./main.go
 
 docker-build: #test ## Build docker image with the manager.
-	$(CONTAINER_TOOL) build $(BUILDARCH) -t ${IMG} .
+	$(CONTAINER_TOOL) build $(BUILDARCH) -f build/Containerfile -t ${IMG} .
 
 docker-push: ## Push docker image with the manager.
 	$(CONTAINER_TOOL) push ${IMG}
