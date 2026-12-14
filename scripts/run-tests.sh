@@ -20,6 +20,9 @@
 #                                   only when a Kind netdevsim cluster is detected).
 #   PTP_AUTH_ENABLED=true          Run tests with PTP authentication enabled
 #                                  (applies test-config/ptp-security.yaml).
+#   SECURED=true                   Exercise the secured (mTLS + bearer-token)
+#                                  event API; requires the operator to be
+#                                  deployed with SECURED=true as well.
 #
 set -euo pipefail
 
@@ -212,6 +215,15 @@ export PTP_AUTH_ENABLED="${PTP_AUTH_ENABLED:-false}"
 if [[ "${PTP_AUTH_ENABLED}" == "true" ]]; then
   echo "PTP authentication enabled, applying ptp-security-conf Secret"
   kubectl apply -f "${SCRIPT_DIR}/test-config/ptp-security.yaml"
+fi
+
+# SECURED controls whether conformance tests exercise the secured
+# (mTLS + bearer-token) event API. The variable is read by the Go test
+# code (event.Secured()). Do not conflate with PTP_AUTH_ENABLED which
+# controls PTP protocol authentication.
+export SECURED="${SECURED:-false}"
+if [[ "${SECURED}" == "true" ]]; then
+  echo "Secured event API mode enabled (SECURED=true)"
 fi
 
 systemctl stop chronyd 2>/dev/null || systemctl stop chrony 2>/dev/null || true

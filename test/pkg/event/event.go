@@ -252,8 +252,14 @@ func CreateConsumerAppWithSidecar(nodeNameFull string) (err error) {
 	return err
 }
 
-// create consumer app without sidecar
+// CreateConsumerApp deploys the standalone CEPv2 event consumer. When
+// SECURED=true the consumer is deployed with mTLS volumes, auth config,
+// and a projected ServiceAccount token so it communicates with the
+// publisher over HTTPS.
 func CreateConsumerApp(nodeNameFull string) (err error) {
+	if Secured() {
+		return createSecuredConsumerApp(nodeNameFull)
+	}
 	rootUser := pointer.Int64(0)
 	aPod := corev1.Pod{
 		TypeMeta: v1.TypeMeta{
@@ -363,7 +369,11 @@ func WaitForConsumerReady(nodeNameFull string) error {
 	if nodeNameFull != "" && strings.Contains(nodeNameFull, ".") {
 		nodeName = strings.Split(nodeName, ".")[0]
 	}
-	publisherHealthURL := fmt.Sprintf("http://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043/api/ocloudNotifications/v2/health", nodeName, ProducerNamespace)
+	scheme := "http"
+	if Secured() {
+		scheme = "https"
+	}
+	publisherHealthURL := fmt.Sprintf("%s://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043/api/ocloudNotifications/v2/health", scheme, nodeName, ProducerNamespace)
 	logrus.Infof("Waiting for publisher to become ready at %s", publisherHealthURL)
 
 	consumerPod, err := testclient.Client.Pods(ConsumerNamespace).Get(context.TODO(), ConsumerPodName, metav1.GetOptions{})
@@ -374,12 +384,19 @@ func WaitForConsumerReady(nodeNameFull string) error {
 	publisherReady := false
 	deadline := time.Now().Add(consumerReadyTimeout)
 	for time.Now().Before(deadline) {
+		curlArgs := []string{"curl", "-s", "--max-time", "5"}
+		if Secured() {
+			// The health endpoint is exempt from auth but still requires
+			// HTTPS. Use the consumer's CA bundle for server verification.
+			curlArgs = append(curlArgs, "--cacert", consumerCACertPath)
+		}
+		curlArgs = append(curlArgs, publisherHealthURL)
 		buf, _, execErr := pods.ExecCommand(
 			testclient.Client,
 			false,
 			consumerPod,
 			ConsumerContainerName,
-			[]string{"curl", "-s", "--max-time", "5", publisherHealthURL},
+			curlArgs,
 		)
 		if execErr == nil && strings.Contains(buf.String(), "OK") {
 			logrus.Info("Publisher health endpoint is ready")

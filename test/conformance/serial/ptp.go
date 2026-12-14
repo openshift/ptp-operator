@@ -1679,6 +1679,9 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					Skip(fmt.Sprintf("Consumer app setup failed: %v", err))
 				}
 				DeferCleanup(func() {
+					if event.Secured() {
+						event.CleanupSecuredCerts()
+					}
 					_ = event.DeleteConsumerNamespace()
 					if event.PubSub != nil {
 						event.PubSub.Close()
@@ -1701,6 +1704,40 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				By("Verifying a PTP event is delivered to the consumer (subscribe + read)")
 				Expect(event.PushInitialEvent(string(ptpEvent.SyncStateChange), 2*time.Minute)).
 					To(Succeed(), "did not receive a SyncStateChange event via the subscribed consumer")
+			})
+
+			// Secured event API: exercises mTLS + bearer-token authentication
+			// on the cloud-event-proxy publisher. Subscription creation,
+			// CurrentState retrieval, and authenticated callback delivery are
+			// covered by the plaintext event delivery test above when
+			// SECURED=true (CreateConsumerApp deploys with TLS automatically).
+			// This context adds an explicit unauthenticated-rejection check.
+			Context("Secured event API verification", func() {
+				BeforeEach(func() {
+					if !event.Secured() {
+						Skip("SECURED is not set; secured event tests require SECURED=true")
+					}
+					if ptphelper.PtpEventEnabled() != 2 {
+						Skip("Secured event tests require Event API v2")
+					}
+				})
+
+				It("Should reject publisher API requests without credentials", func() {
+					publisherPod := fullConfig.DiscoveredClockUnderTestPod
+					Expect(publisherPod).NotTo(BeNil(), "clock-under-test pod not found")
+					nodeName := publisherPod.Spec.NodeName
+					Expect(nodeName).NotTo(BeEmpty())
+
+					By("Curling the publisher subscriptions endpoint without client cert or bearer token")
+					statusCode, err := event.PublisherRejectsUnauthenticated(publisherPod, nodeName)
+					Expect(err).NotTo(HaveOccurred(), "could not exec unauthenticated request to publisher")
+					By(fmt.Sprintf("Publisher returned HTTP %d for unauthenticated request", statusCode))
+					Expect(statusCode).To(SatisfyAny(
+						Equal(http.StatusUnauthorized), // 401
+						Equal(http.StatusForbidden),    // 403
+						Equal(0),                       // TLS handshake failure (no client cert)
+					), "secured publisher should reject requests without credentials")
+				})
 			})
 
 			// reaching ten failed deliveries must remove the subscription

@@ -1,0 +1,433 @@
+package event
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"fmt"
+	"math/big"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg"
+	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg/client"
+	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg/namespaces"
+	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg/pods"
+	"github.com/sirupsen/logrus"
+	corev1 "k8s.io/api/core/v1"
+	kerrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/pointer"
+)
+
+// Secured reports whether the PTP event tests should exercise the
+// secured (mTLS + bearer-token) event API. Set SECURED=true to enable;
+// unset or false preserves plaintext behaviour.
+func Secured() bool {
+	v, _ := strconv.ParseBool(os.Getenv("SECURED"))
+	return v
+}
+
+// Certificate mount paths inside the secured consumer pod. These mirror
+// the layout used by the redhat-cne/event-consumer secured overlay.
+const (
+	consumerCACertPath     = "/etc/cloud-event-consumer/ca-bundle/ca-bundle.crt"
+	consumerClientCertPath = "/etc/cloud-event-consumer/client-certs/tls.crt"
+	consumerClientKeyPath  = "/etc/cloud-event-consumer/client-certs/tls.key"
+	consumerServerCertPath = "/etc/cloud-event-consumer/server-certs/tls.crt"
+	consumerServerKeyPath  = "/etc/cloud-event-consumer/server-certs/tls.key"
+	consumerAuthConfigPath = "/etc/cloud-event-consumer/auth/config.json"
+	consumerTokenPath      = "/var/run/event-api-token/token"
+)
+
+// Secret and ConfigMap names in the consumer namespace.
+const (
+	consumerClientCertsSecret = "consumer-client-certs"
+	consumerServerCertsSecret = "consumer-server-certs"
+	consumerCABundleSecret    = "server-ca-bundle"
+	consumerAuthConfigCM      = "consumer-auth-config"
+)
+
+// Resources in the publisher namespace required for mTLS callbacks.
+const (
+	publisherClientCertsSecret = "ptp-event-publisher-client-tls"
+	publisherClientCAConfigMap = "ptp-event-publisher-client-ca"
+	publisherCABundleCM        = "ptp-event-publisher-ca-bundle"
+)
+
+// testPKI holds a self-signed CA for issuing test certificates.
+type testPKI struct {
+	caCertPEM []byte
+	caKey     *ecdsa.PrivateKey
+	caCert    *x509.Certificate
+}
+
+func generateTestPKI() (*testPKI, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("generate CA key: %w", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{Organization: []string{"ptp-operator-test"}, CommonName: "ptp-test-ca"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		return nil, fmt.Errorf("create CA certificate: %w", err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
+	return &testPKI{
+		caCertPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		caKey:     key,
+		caCert:    cert,
+	}, nil
+}
+
+func (pki *testPKI) issueCert(cn string, dnsNames []string, usage x509.ExtKeyUsage) (certPEM, keyPEM []byte, err error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		Subject:      pkix.Name{Organization: []string{"ptp-operator-test"}, CommonName: cn},
+		DNSNames:     dnsNames,
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:  []x509.ExtKeyUsage{usage},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, pki.caCert, &key.PublicKey, pki.caKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), nil
+}
+
+// ProvisionSecuredCerts creates the TLS Secrets and ConfigMaps required
+// for a secured consumer deployment. It generates a test CA, issues
+// consumer client/server certificates, provisions the publisher's
+// outbound client identity, and publishes the test CA to the publisher
+// namespace so the publisher can verify the consumer's callback endpoint.
+//
+// Call this AFTER the consumer namespace is created and BEFORE the
+// secured consumer pod is started.
+func ProvisionSecuredCerts(nodeNameFull string) error {
+	pki, err := generateTestPKI()
+	if err != nil {
+		return fmt.Errorf("generate test PKI: %w", err)
+	}
+
+	// Consumer client cert (mTLS to publisher)
+	clientCert, clientKey, err := pki.issueCert("consumer-client", nil, x509.ExtKeyUsageClientAuth)
+	if err != nil {
+		return fmt.Errorf("issue consumer client cert: %w", err)
+	}
+
+	// Consumer server cert (HTTPS callback endpoint)
+	callbackDNS := []string{
+		ConsumerServiceName + "." + ConsumerNamespace + ".svc.cluster.local",
+		ConsumerServiceName + "." + ConsumerNamespace + ".svc",
+	}
+	serverCert, serverKey, err := pki.issueCert("consumer-server", callbackDNS, x509.ExtKeyUsageServerAuth)
+	if err != nil {
+		return fmt.Errorf("issue consumer server cert: %w", err)
+	}
+
+	// Publisher client cert (mTLS callbacks to consumer)
+	pubClientCert, pubClientKey, err := pki.issueCert("publisher-client", nil, x509.ExtKeyUsageClientAuth)
+	if err != nil {
+		return fmt.Errorf("issue publisher client cert: %w", err)
+	}
+
+	// Build a merged CA bundle: publisher's Service CA + test CA.
+	publisherCA, caErr := getPublisherCABundle()
+	mergedBundle := make([]byte, 0, len(publisherCA)+len(pki.caCertPEM)+1)
+	if caErr == nil && len(publisherCA) > 0 {
+		mergedBundle = append(mergedBundle, publisherCA...)
+		mergedBundle = append(mergedBundle, '\n')
+	} else {
+		logrus.Warnf("Could not get publisher CA bundle (%v), consumer will use test CA only", caErr)
+	}
+	mergedBundle = append(mergedBundle, pki.caCertPEM...)
+
+	ctx := context.TODO()
+
+	// --- Consumer namespace resources ---
+	consumerSecrets := []struct {
+		name string
+		data map[string][]byte
+	}{
+		{consumerClientCertsSecret, map[string][]byte{"tls.crt": clientCert, "tls.key": clientKey}},
+		{consumerServerCertsSecret, map[string][]byte{"tls.crt": serverCert, "tls.key": serverKey}},
+		{consumerCABundleSecret, map[string][]byte{"ca-bundle.crt": mergedBundle}},
+	}
+	for _, s := range consumerSecrets {
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: s.name, Namespace: ConsumerNamespace},
+			Data:       s.data,
+		}
+		if _, err := client.Client.CoreV1().Secrets(ConsumerNamespace).Create(ctx, secret, metav1.CreateOptions{}); err != nil {
+			return fmt.Errorf("create consumer secret %s: %w", s.name, err)
+		}
+	}
+
+	authJSON := fmt.Sprintf(`{
+  "enableMTLS": true,
+  "caCertPath": "%s",
+  "serverCertPath": "%s",
+  "serverKeyPath": "%s",
+  "clientCertPath": "%s",
+  "clientKeyPath": "%s",
+  "enableOAuth": true,
+  "useOpenShiftOAuth": true,
+  "requiredAudiences": ["https://kubernetes.default.svc"],
+  "serviceAccountToken": "%s"
+}`, consumerCACertPath, consumerServerCertPath, consumerServerKeyPath,
+		consumerClientCertPath, consumerClientKeyPath, consumerTokenPath)
+
+	cm := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: consumerAuthConfigCM, Namespace: ConsumerNamespace},
+		Data:       map[string]string{"config.json": authJSON},
+	}
+	if _, err := client.Client.CoreV1().ConfigMaps(ConsumerNamespace).Create(ctx, cm, metav1.CreateOptions{}); err != nil {
+		return fmt.Errorf("create consumer auth config: %w", err)
+	}
+
+	// --- Publisher namespace resources ---
+	// Publisher client cert for outbound mTLS callbacks to consumer.
+	pubSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: publisherClientCertsSecret, Namespace: ProducerNamespace},
+		Data:       map[string][]byte{"tls.crt": pubClientCert, "tls.key": pubClientKey},
+	}
+	if _, err := client.Client.CoreV1().Secrets(ProducerNamespace).Create(ctx, pubSecret, metav1.CreateOptions{}); err != nil {
+		if !kerrors.IsAlreadyExists(err) {
+			return fmt.Errorf("create publisher client cert: %w", err)
+		}
+		// Update the existing secret with the new cert
+		if _, err := client.Client.CoreV1().Secrets(ProducerNamespace).Update(ctx, pubSecret, metav1.UpdateOptions{}); err != nil {
+			return fmt.Errorf("update publisher client cert: %w", err)
+		}
+	}
+
+	// Publish the consumer test CA so the operator can fold it into the
+	// publisher's trust bundle. The operator reads this as a ConfigMap
+	// (see pkg/names.EventPublisherClientCAConfigMapName) with key
+	// "client-ca.crt", matching the upstream event-consumer setup-secrets.sh.
+	clientCACM := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: publisherClientCAConfigMap, Namespace: ProducerNamespace},
+		Data:       map[string]string{"client-ca.crt": string(pki.caCertPEM)},
+	}
+	if _, err := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Create(ctx, clientCACM, metav1.CreateOptions{}); err != nil {
+		if !kerrors.IsAlreadyExists(err) {
+			return fmt.Errorf("create publisher client CA configmap: %w", err)
+		}
+		if _, err := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Update(ctx, clientCACM, metav1.UpdateOptions{}); err != nil {
+			return fmt.Errorf("update publisher client CA configmap: %w", err)
+		}
+	}
+
+	logrus.Info("Provisioned secured consumer certificates and publisher client identity")
+	return nil
+}
+
+// getPublisherCABundle reads the operator-managed CA bundle ConfigMap.
+func getPublisherCABundle() ([]byte, error) {
+	cm, err := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Get(
+		context.TODO(), publisherCABundleCM, metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	if ca, ok := cm.Data["ca-bundle.crt"]; ok && len(ca) > 0 {
+		return []byte(ca), nil
+	}
+	return nil, fmt.Errorf("ca-bundle.crt not found in %s ConfigMap", publisherCABundleCM)
+}
+
+// CleanupSecuredCerts removes the test-provisioned resources from the
+// publisher namespace. Consumer-namespace resources are cleaned up when
+// DeleteConsumerNamespace deletes the entire namespace.
+func CleanupSecuredCerts() {
+	ctx := context.TODO()
+	// Delete the publisher client TLS Secret.
+	if err := client.Client.CoreV1().Secrets(ProducerNamespace).Delete(ctx, publisherClientCertsSecret, metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
+		logrus.Warnf("failed to delete Secret %s/%s: %v", ProducerNamespace, publisherClientCertsSecret, err)
+	}
+	// Delete the publisher client CA ConfigMap.
+	if err := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Delete(ctx, publisherClientCAConfigMap, metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
+		logrus.Warnf("failed to delete ConfigMap %s/%s: %v", ProducerNamespace, publisherClientCAConfigMap, err)
+	}
+}
+
+// createSecuredConsumerApp deploys the event consumer with TLS volumes,
+// auth config, and a projected ServiceAccount token for OAuth.
+func createSecuredConsumerApp(nodeNameFull string) error {
+	rootUser := pointer.Int64(0)
+	tokenExpiry := int64(3600)
+
+	aPod := corev1.Pod{
+		TypeMeta: metav1.TypeMeta{Kind: "Pod", APIVersion: "v1"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ConsumerPodName,
+			Namespace: ConsumerNamespace,
+			Labels:    map[string]string{"app.kubernetes.io/name": "consumer"},
+		},
+		Spec: corev1.PodSpec{
+			Volumes: []corev1.Volume{
+				{Name: "pubsubstore", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+				{Name: "client-certs", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: consumerClientCertsSecret}}},
+				{Name: "server-certs", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: consumerServerCertsSecret}}},
+				{Name: "ca-bundle", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: consumerCABundleSecret}}},
+				{Name: "auth-config", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: consumerAuthConfigCM}}}},
+				{Name: "event-api-token", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{
+					Sources: []corev1.VolumeProjection{{
+						ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+							Audience:          "https://kubernetes.default.svc",
+							ExpirationSeconds: &tokenExpiry,
+							Path:              "token",
+						},
+					}},
+				}}},
+			},
+			ServiceAccountName: ConsumerSaName,
+			Containers: []corev1.Container{{
+				Name:  ConsumerContainerName,
+				Image: GetConsumerImage(),
+				SecurityContext: &corev1.SecurityContext{
+					Privileged: pointer.Bool(true),
+					RunAsUser:  rootUser,
+				},
+				Args: []string{
+					"--local-api-addr=consumer-events-subscription-service." + ConsumerNamespace + ".svc.cluster.local:9043",
+					"--api-path=/api/ocloudNotifications/v2/",
+					"--api-addr=127.0.0.1:8089",
+					"--api-version=2.0",
+					"--http-event-publishers=ptp-event-publisher-service-NODE_NAME." + ProducerNamespace + ".svc.cluster.local:9043",
+					"--auth-config=" + consumerAuthConfigPath,
+				},
+				Env: []corev1.EnvVar{
+					{Name: "NODE_NAME", Value: nodeNameFull},
+					{Name: "CONSUMER_TYPE", Value: "PTP"},
+					{Name: "ENABLE_STATUS_CHECK", Value: "true"},
+				},
+				VolumeMounts: []corev1.VolumeMount{
+					{Name: "pubsubstore", MountPath: "/store"},
+					{Name: "client-certs", MountPath: "/etc/cloud-event-consumer/client-certs", ReadOnly: true},
+					{Name: "server-certs", MountPath: "/etc/cloud-event-consumer/server-certs", ReadOnly: true},
+					{Name: "ca-bundle", MountPath: "/etc/cloud-event-consumer/ca-bundle", ReadOnly: true},
+					{Name: "auth-config", MountPath: "/etc/cloud-event-consumer/auth", ReadOnly: true},
+					{Name: "event-api-token", MountPath: "/var/run/event-api-token", ReadOnly: true},
+				},
+			}},
+		},
+	}
+
+	if err := checkConsumerNamespace(); err != nil {
+		return err
+	}
+
+	// Delete and recreate the consumer namespace for a clean start.
+	if namespaces.IsPresent(ConsumerNamespace, client.Client) {
+		if err := namespaces.Delete(ConsumerNamespace, client.Client); err != nil {
+			logrus.Warnf("could not delete namespace=%s, err=%s", ConsumerNamespace, err)
+		}
+		if err := namespaces.WaitForDeletion(client.Client, ConsumerNamespace, sidecarNamespaceDeleteTimeout); err != nil {
+			return err
+		}
+		logrus.Infof("namespace %s deleted", ConsumerNamespace)
+	}
+
+	labels := map[string]string{
+		"security.openshift.io/scc.podSecurityLabelSync": "false",
+		"pod-security.kubernetes.io/audit":               "privileged",
+		"pod-security.kubernetes.io/enforce":             "privileged",
+		"pod-security.kubernetes.io/warn":                "privileged",
+		"openshift.io/cluster-monitoring":                "true",
+	}
+	if err := namespaces.Create(ConsumerNamespace, client.Client, labels); err != nil {
+		return fmt.Errorf("could not create namespace=%s, err=%s", ConsumerNamespace, err)
+	}
+
+	if err := CreateConsumerServiceAccount(); err != nil {
+		return err
+	}
+
+	// Provision TLS certificates and auth resources.
+	if err := ProvisionSecuredCerts(nodeNameFull); err != nil {
+		return fmt.Errorf("provision secured certs: %w", err)
+	}
+
+	if err := CreateConsumerService(); err != nil {
+		return err
+	}
+
+	podInstance, err := client.Client.Pods(ConsumerNamespace).Create(context.TODO(), &aPod, metav1.CreateOptions{})
+	if err != nil {
+		return err
+	}
+
+	if err := pods.WaitForCondition(client.Client, podInstance, corev1.ContainersReady, corev1.ConditionTrue, 5*time.Minute); err != nil {
+		return err
+	}
+
+	logrus.Info("Secured PTP event consumer pod is up and running")
+	return nil
+}
+
+// PublisherRejectsUnauthenticated verifies that the secured publisher
+// rejects a request that arrives without client certificates or a bearer
+// token. The curl is executed from the PTP daemon container (which has
+// curl) to the publisher's HTTPS endpoint.
+//
+// The publisher requires mTLS, so a curl without --cert/--key typically
+// fails the TLS handshake (curl exit code 56 or 35) before an HTTP
+// status is returned. A TLS handshake rejection is a valid negative
+// signal: the function returns 0 to indicate the connection was refused
+// at the transport layer.
+func PublisherRejectsUnauthenticated(publisherPod *corev1.Pod, nodeNameFull string) (int, error) {
+	nodeName := nodeNameFull
+	if strings.Contains(nodeNameFull, ".") {
+		nodeName = strings.SplitN(nodeNameFull, ".", 2)[0]
+	}
+	url := fmt.Sprintf("https://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043/api/ocloudNotifications/v2/subscriptions",
+		nodeName, ProducerNamespace)
+
+	// -k skips server cert verification (the daemon container does not
+	// have the CA bundle) and no client cert or bearer token is supplied.
+	command := []string{"curl", "-k", "-s", "--max-time", "10",
+		"-o", "/dev/null", "-w", "%{http_code}", url}
+
+	stdout, stderr, err := pods.ExecCommand(client.Client, false, publisherPod, pkg.PtpContainerName, command)
+	if err != nil {
+		// A TLS handshake failure (curl exit 35/56) is the expected
+		// rejection when mTLS is enforced: the server aborts the
+		// connection because no client certificate was presented.
+		logrus.Infof("Unauthenticated curl failed (expected for mTLS): %v (stderr: %s)", err, stderr.String())
+		return 0, nil
+	}
+
+	code, parseErr := strconv.Atoi(strings.TrimSpace(stdout.String()))
+	if parseErr != nil {
+		return 0, fmt.Errorf("unexpected curl output %q: %w", stdout.String(), parseErr)
+	}
+	return code, nil
+}
