@@ -5,23 +5,6 @@ metadata:
   name: manager-role
 rules:
 - apiGroups:
-  - ""
-  resources:
-  - pods
-  verbs:
-  - get
-  - list
-  - patch
-  - watch
-- apiGroups:
-  - ""
-  resourceNames:
-  - ptp-event-publisher-server
-  resources:
-  - services
-  verbs:
-  - delete
-- apiGroups:
   - config.openshift.io
   resources:
   - apiservers
@@ -64,6 +47,23 @@ metadata:
   name: manager-role
   namespace: openshift-ptp
 rules:
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
+  - ""
+  resourceNames:
+  - ptp-event-publisher-server
+  resources:
+  - services
+  verbs:
+  - delete
 - apiGroups:
   - networking.k8s.io
   resources:

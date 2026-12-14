@@ -206,23 +206,6 @@ spec:
         serviceAccountName: linuxptp-daemon
       - rules:
         - apiGroups:
-          - ""
-          resources:
-          - pods
-          verbs:
-          - get
-          - list
-          - patch
-          - watch
-        - apiGroups:
-          - ""
-          resourceNames:
-          - ptp-event-publisher-server
-          resources:
-          - services
-          verbs:
-          - delete
-        - apiGroups:
           - config.openshift.io
           resources:
           - apiservers
@@ -418,6 +401,23 @@ spec:
           verbs:
           - create
           - patch
+        - apiGroups:
+          - ""
+          resources:
+          - pods
+          verbs:
+          - get
+          - list
+          - patch
+          - watch
+        - apiGroups:
+          - ""
+          resourceNames:
+          - ptp-event-publisher-server
+          resources:
+          - services
+          verbs:
+          - delete
         - apiGroups:
           - networking.k8s.io
           resources:
