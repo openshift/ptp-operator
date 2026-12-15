@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -374,32 +375,14 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 		portEngine := ptptesthelper.PortEngine{}
 
 		execute.BeforeAll(func() {
-			err := testconfig.CreatePtpConfigurationsWithRetry(3)
+			var err error
+			fullConfig, err = testconfig.SetupPtpScenario(3)
 			if err != nil {
-				fullConfig.Status = testconfig.DiscoveryFailureStatus
-				// Only topology "no … solution found" is a Skip. Operator/API/apply
-				// failures must Fail so they cannot hide behind a suite Skip.
-				if strings.Contains(err.Error(), "no solution found") ||
-					strings.Contains(err.Error(), "no T-BC solution found") {
+				var noSolution *testconfig.ErrNoTopologySolution
+				if errors.As(err, &noSolution) {
 					Skip(fmt.Sprintf("Could not create a ptp config (insufficient topology), err=%s", err))
 				}
-				Fail(fmt.Sprintf("Could not create a ptp config, err=%s", err))
-			}
-			fullConfig = testconfig.GetFullDiscoveredConfig(pkg.PtpLinuxDaemonNamespace, false)
-			if fullConfig.Status != testconfig.DiscoverySuccessStatus {
-				logrus.Printf(`ptpconfigs were not properly discovered, Check:
-- the ptpconfig has a %s label only in the recommend section (no node section)
-- the node running the clock under test is label with: %s`, pkg.PtpClockUnderTestNodeLabel, pkg.PtpClockUnderTestNodeLabel)
-
-				Fail("Failed to find a valid ptp slave configuration")
-
-			}
-			if fullConfig.PtpModeDesired != testconfig.Discovery {
-				ptphelper.RestartPTPDaemon()
-			}
-
-			if fullConfig.DiscoveredClockUnderTestPod == nil {
-				Fail("DiscoveredClockUnderTestPod is nil - check that the node is labeled with " + pkg.PtpClockUnderTestNodeLabel)
+				Fail(err.Error())
 			}
 			pod := fullConfig.DiscoveredClockUnderTestPod
 			clockNodes, err := fullConfig.ClockNodeInfo()
