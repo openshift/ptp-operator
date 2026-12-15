@@ -4941,6 +4941,15 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				Skip("T-BC receiver profile has no ts2phc PHC interface")
 			}
 
+			// An earlier spec in this suite (the volumeMount cleanup test) may
+			// have changed the daemon pod template, and the DaemonSet rolls, so
+			// the cached pod reference may name a deleted pod. Reacquire the
+			// daemon pod on the node before probing; keep probe errors fatal so
+			// they stay distinct from an unsupported control (which skips).
+			refreshedPod, err := ptphelper.GetPtpPodOnNode(fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName)
+			Expect(err).NotTo(HaveOccurred(), "could not reacquire the T-BC daemon pod")
+			fullConfig.DiscoveredClockUnderTestPod = &refreshedPod
+
 			available, err := netdevsimPHCDelayAvailable(fullConfig.DiscoveredClockUnderTestPod, iface)
 			Expect(err).NotTo(HaveOccurred(), "could not check for netdevsim PHC delay support")
 			if !available {
