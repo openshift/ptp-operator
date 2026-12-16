@@ -215,16 +215,24 @@ func ProvisionSecuredCerts(nodeNameFull string) error {
 
 	// --- Publisher namespace resources ---
 	// Publisher client cert for outbound mTLS callbacks to consumer.
+	// provision-event-certs.sh creates this Secret as kubernetes.io/tls;
+	// preserve the existing type on update to avoid "field is immutable".
 	pubSecret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: publisherClientCertsSecret, Namespace: ProducerNamespace},
+		Type:       corev1.SecretTypeTLS,
 		Data:       map[string][]byte{"tls.crt": pubClientCert, "tls.key": pubClientKey},
 	}
 	if _, err := client.Client.CoreV1().Secrets(ProducerNamespace).Create(ctx, pubSecret, metav1.CreateOptions{}); err != nil {
 		if !kerrors.IsAlreadyExists(err) {
 			return fmt.Errorf("create publisher client cert: %w", err)
 		}
-		// Update the existing secret with the new cert
-		if _, err := client.Client.CoreV1().Secrets(ProducerNamespace).Update(ctx, pubSecret, metav1.UpdateOptions{}); err != nil {
+		// Read the existing Secret to preserve its type (immutable field).
+		existing, getErr := client.Client.CoreV1().Secrets(ProducerNamespace).Get(ctx, publisherClientCertsSecret, metav1.GetOptions{})
+		if getErr != nil {
+			return fmt.Errorf("get existing publisher client cert: %w", getErr)
+		}
+		existing.Data = pubSecret.Data
+		if _, err := client.Client.CoreV1().Secrets(ProducerNamespace).Update(ctx, existing, metav1.UpdateOptions{}); err != nil {
 			return fmt.Errorf("update publisher client cert: %w", err)
 		}
 	}
@@ -418,11 +426,31 @@ func PublisherRejectsUnauthenticated(publisherPod *corev1.Pod, nodeNameFull stri
 
 	stdout, stderr, err := pods.ExecCommand(client.Client, false, publisherPod, pkg.PtpContainerName, command)
 	if err != nil {
+		combined := stderr.String() + " " + err.Error()
 		// A TLS handshake failure (curl exit 35/56) is the expected
 		// rejection when mTLS is enforced: the server aborts the
 		// connection because no client certificate was presented.
-		logrus.Infof("Unauthenticated curl failed (expected for mTLS): %v (stderr: %s)", err, stderr.String())
-		return 0, nil
+		// Only treat TLS-related failures as the expected signal;
+		// DNS errors, connection refused, timeouts and exec
+		// authorization failures are real errors.
+		tlsIndicators := []string{
+			"alert", "handshake", "ssl", "tls",
+			"exit code 35", "exit code 56",
+			"exit status 35", "exit status 56",
+		}
+		isTLSFailure := false
+		lowerCombined := strings.ToLower(combined)
+		for _, indicator := range tlsIndicators {
+			if strings.Contains(lowerCombined, indicator) {
+				isTLSFailure = true
+				break
+			}
+		}
+		if isTLSFailure {
+			logrus.Infof("Unauthenticated curl TLS handshake rejected (expected for mTLS): %v (stderr: %s)", err, stderr.String())
+			return 0, nil
+		}
+		return 0, fmt.Errorf("unauthenticated curl failed with non-TLS error: %w (stderr: %s)", err, stderr.String())
 	}
 
 	code, parseErr := strconv.Atoi(strings.TrimSpace(stdout.String()))

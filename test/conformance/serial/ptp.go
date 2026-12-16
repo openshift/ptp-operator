@@ -1676,6 +1676,9 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					err = event.CreateConsumerApp(nodeName)
 				}
 				if err != nil {
+					if event.Secured() {
+						Fail(fmt.Sprintf("Consumer app setup failed (secured mode must not skip): %v", err))
+					}
 					Skip(fmt.Sprintf("Consumer app setup failed: %v", err))
 				}
 				DeferCleanup(func() {
@@ -1691,6 +1694,9 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				// was handled above.
 				if apiVersion != 1 {
 					if waitErr := event.WaitForConsumerReady(nodeName); waitErr != nil {
+						if event.Secured() {
+							Fail(fmt.Sprintf("Consumer app not ready (secured mode must not skip): %v", waitErr))
+						}
 						Skip(fmt.Sprintf("Consumer app not ready: %v", waitErr))
 					}
 				}
@@ -1962,9 +1968,15 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
 					Expect(nodeName).ToNot(BeEmpty(), "clock-under-test pod node is empty")
 					if err := event.CreateConsumerApp(nodeName); err != nil {
+						if event.Secured() {
+							Fail(fmt.Sprintf("Consumer app setup failed (secured mode must not skip): %v", err))
+						}
 						Skip(fmt.Sprintf("Consumer app setup failed: %v", err))
 					}
 					if waitErr := event.WaitForConsumerReady(nodeName); waitErr != nil {
+						if event.Secured() {
+							Fail(fmt.Sprintf("Consumer app not ready (secured mode must not skip): %v", waitErr))
+						}
 						Skip(fmt.Sprintf("Consumer app not ready: %v", waitErr))
 					}
 					event.InitPubSub()
@@ -2227,6 +2239,9 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				Expect(nodeName).ToNot(BeEmpty(), "clock-under-test pod node is empty")
 				err := event.CreateConsumerApp(nodeName)
 				if err != nil {
+					if event.Secured() {
+						Fail(fmt.Sprintf("Consumer app setup failed (secured mode must not skip): %v", err))
+					}
 					Skip(fmt.Sprintf("Consumer app setup failed: %v", err))
 				}
 				DeferCleanup(func() {
@@ -2302,8 +2317,20 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				Expect(cloudProxyFound).ToNot(BeFalse(), "No event pods detected")
 
 				By("Checking event api is healthy")
+				// This runs inside the v1 regression context
+				// (EnablePTPEvent("1.0")), so the proxy exposes v1 on port
+				// 9085. V1 is never secured, so a plain curl suffices.
+				apiVersion := ptphelper.PtpEventEnabled()
+				var healthArgs, pubArgs []string
+				if apiVersion == 1 {
+					healthArgs = []string{"curl", path.Join(event.ApiBaseV1, "health")}
+					pubArgs = []string{"curl", path.Join(event.ApiBaseV1, "publishers")}
+				} else {
+					healthArgs = event.CepLocalCurlArgs("/health")
+					pubArgs = event.CepLocalCurlArgs("/publishers")
+				}
 				Eventually(func() string {
-					buf, _, _ := pods.ExecCommand(client.Client, true, fullConfig.DiscoveredClockUnderTestPod, pkg.EventProxyContainerName, event.CepLocalCurlArgs("/health"))
+					buf, _, _ := pods.ExecCommand(client.Client, true, fullConfig.DiscoveredClockUnderTestPod, pkg.EventProxyContainerName, healthArgs)
 					return buf.String()
 				}, pkg.TimeoutIn5Minutes, 5*time.Second).Should(ContainSubstring("OK"),
 					"Event API is not in healthy state")
@@ -2311,7 +2338,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				By("Checking ptp publisher is created")
 
 				Eventually(func() string {
-					buf, _, _ := pods.ExecCommand(client.Client, true, fullConfig.DiscoveredClockUnderTestPod, pkg.EventProxyContainerName, event.CepLocalCurlArgs("/publishers"))
+					buf, _, _ := pods.ExecCommand(client.Client, true, fullConfig.DiscoveredClockUnderTestPod, pkg.EventProxyContainerName, pubArgs)
 					return buf.String()
 				}, pkg.TimeoutIn5Minutes, 5*time.Second).Should(ContainSubstring("endpointUri"),
 					"Event API  did not return publishers")
@@ -6714,10 +6741,16 @@ func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replay
 	}
 	logrus.Info("Deploy consumer app for BC clock class event monitoring")
 	if createErr := event.CreateConsumerApp(nodeName); createErr != nil {
+		if event.Secured() {
+			Fail(fmt.Sprintf("PTP events not available (secured mode must not skip): %s", createErr))
+		}
 		logrus.Warnf("PTP events not available: %s; skipping event checks", createErr)
 		return ctx
 	}
 	if waitErr := event.WaitForConsumerReady(nodeName); waitErr != nil {
+		if event.Secured() {
+			Fail(fmt.Sprintf("Consumer app not ready (secured mode must not skip): %s", waitErr))
+		}
 		logrus.Warnf("Consumer app not ready: %s; skipping event checks", waitErr)
 		return ctx
 	}
