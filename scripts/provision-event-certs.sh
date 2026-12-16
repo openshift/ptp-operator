@@ -14,6 +14,11 @@
 
 set -euo pipefail
 
+# Print the failing line on any unhandled error so silent exits are
+# immediately diagnosable (the openssl commands redirect stderr to
+# /dev/null, which otherwise swallows the root cause).
+trap 'echo "FATAL: ${BASH_SOURCE[0]:-$0}:${LINENO}: command \"${BASH_COMMAND}\" exited with status $?" >&2' ERR
+
 NS="${PTP_NAMESPACE:-openshift-ptp}"
 CA_DIR="$(mktemp -d)"
 trap 'rm -rf "${CA_DIR}"' EXIT
@@ -53,7 +58,7 @@ req_extensions = v3_req
 distinguished_name = req_distinguished_name
 prompt = no
 [req_distinguished_name]
-CN = ${SVC}.${NS}.svc
+CN = ${short}
 O = ptp-operator-ci
 [v3_req]
 subjectAltName = DNS:${SVC}.${NS}.svc,DNS:${SVC}.${NS}.svc.cluster.local
@@ -98,7 +103,9 @@ if kubectl get configmap ptp-event-publisher-ca-bundle -n "${NS}" &>/dev/null; t
 fi
 
 MERGED_CA="${EXISTING_CA}"
-[[ -n "${MERGED_CA}" ]] && MERGED_CA+=$'\n'
+if [[ -n "${MERGED_CA}" ]]; then
+  MERGED_CA+=$'\n'
+fi
 MERGED_CA+="$(cat "${CA_DIR}/ca.crt")"
 
 kubectl create configmap ptp-event-publisher-ca-bundle -n "${NS}" \
