@@ -2083,7 +2083,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 
 						Eventually(func() string {
 							buf, _, _ := pods.ExecCommand(client.Client, true, &pod, pkg.EventProxyContainerName,
-								[]string{"curl", "-s", "--max-time", "5", event.ApiBaseV2 + "/health"})
+								event.CepLocalCurlArgs("/health"))
 							return buf.String()
 						}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(ContainSubstring("OK"),
 							fmt.Sprintf("cloud-event-proxy v2 health endpoint not responding on pod %s", pod.Name))
@@ -2137,7 +2137,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 
 						Eventually(func() string {
 							buf, _, _ := pods.ExecCommand(client.Client, true, &pod, pkg.EventProxyContainerName,
-								[]string{"curl", "-s", "--max-time", "5", event.ApiBaseV2 + "/health"})
+								event.CepLocalCurlArgs("/health"))
 							return buf.String()
 						}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(ContainSubstring("OK"),
 							fmt.Sprintf("cloud-event-proxy v2 health endpoint not responding on pod %s", pod.Name))
@@ -2302,15 +2302,8 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				Expect(cloudProxyFound).ToNot(BeFalse(), "No event pods detected")
 
 				By("Checking event api is healthy")
-				apiVersion := ptphelper.PtpEventEnabled()
-				var apiBase string
-				if apiVersion == 1 {
-					apiBase = event.ApiBaseV1
-				} else {
-					apiBase = event.ApiBaseV2
-				}
 				Eventually(func() string {
-					buf, _, _ := pods.ExecCommand(client.Client, true, fullConfig.DiscoveredClockUnderTestPod, pkg.EventProxyContainerName, []string{"curl", path.Join(apiBase, "health")})
+					buf, _, _ := pods.ExecCommand(client.Client, true, fullConfig.DiscoveredClockUnderTestPod, pkg.EventProxyContainerName, event.CepLocalCurlArgs("/health"))
 					return buf.String()
 				}, pkg.TimeoutIn5Minutes, 5*time.Second).Should(ContainSubstring("OK"),
 					"Event API is not in healthy state")
@@ -2318,7 +2311,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				By("Checking ptp publisher is created")
 
 				Eventually(func() string {
-					buf, _, _ := pods.ExecCommand(client.Client, true, fullConfig.DiscoveredClockUnderTestPod, pkg.EventProxyContainerName, []string{"curl", path.Join(apiBase, "publishers")})
+					buf, _, _ := pods.ExecCommand(client.Client, true, fullConfig.DiscoveredClockUnderTestPod, pkg.EventProxyContainerName, event.CepLocalCurlArgs("/publishers"))
 					return buf.String()
 				}, pkg.TimeoutIn5Minutes, 5*time.Second).Should(ContainSubstring("endpointUri"),
 					"Event API  did not return publishers")

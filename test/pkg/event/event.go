@@ -59,6 +59,30 @@ func InitPubSub() {
 	PubSub = chanpubsub.NewPubsub()
 }
 
+// CepLocalURL returns the localhost URL for a cloud-event-proxy endpoint
+// path (e.g. "/health", "/publishers") inside a daemon pod. In secured
+// mode the proxy listens on HTTPS; in plain mode it listens on HTTP.
+func CepLocalURL(path string) string {
+	scheme := "http"
+	if Secured() {
+		scheme = "https"
+	}
+	return scheme + "://" + ApiBaseV2 + path
+}
+
+// CepLocalCurlArgs returns a curl command-line suitable for exec'ing
+// inside the cloud-event-proxy container to reach a localhost endpoint.
+// In secured mode it uses HTTPS with -k (the serving cert is issued for
+// the Service DNS name, not 127.0.0.1, so strict verification fails).
+func CepLocalCurlArgs(path string) []string {
+	args := []string{"curl", "-s", "--max-time", "5"}
+	if Secured() {
+		args = append(args, "-k")
+	}
+	args = append(args, CepLocalURL(path))
+	return args
+}
+
 // checkConsumerNamespace prevents the consumer cleanup from deleting the operator namespace.
 func checkConsumerNamespace() error {
 	if ConsumerNamespace == ProducerNamespace {
@@ -471,7 +495,7 @@ func WaitForCloudEventProxyReady(pod *corev1.Pod) error {
 			continue
 		}
 		buf, _, execErr := pods.ExecCommand(client.Client, true, current, pkg.EventProxyContainerName,
-			[]string{"curl", "-s", "--max-time", "5", ApiBaseV2 + "/health"})
+			CepLocalCurlArgs("/health"))
 		if execErr == nil && strings.Contains(buf.String(), "OK") {
 			logrus.Info("cloud-event-proxy health endpoint is ready")
 			healthOK = true

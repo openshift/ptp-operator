@@ -48,9 +48,13 @@ func (a *PublisherAPI) Request(ctx context.Context, method, route string) (int, 
 	if err := ctx.Err(); err != nil {
 		return 0, nil, err
 	}
-	url := "http://" + ApiBaseV2 + "/" + route
+	url := CepLocalURL("/" + route)
 	command := []string{"curl", "--silent", "--show-error", "--connect-timeout", "5", "--max-time", "10",
-		"--request", method, "--write-out", "\n%{http_code}", url}
+		"--request", method, "--write-out", "\n%{http_code}"}
+	if Secured() {
+		command = append(command, "-k")
+	}
+	command = append(command, url)
 	output, err := a.exec(command)
 	if err != nil {
 		return 0, nil, fmt.Errorf("%s %s: %w", method, url, err)
