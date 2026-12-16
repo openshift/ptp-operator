@@ -28,6 +28,7 @@ import (
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 	"k8s.io/client-go/rest"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -78,6 +79,10 @@ func main() {
 	}
 
 	namespace := os.Getenv("WATCH_NAMESPACE")
+	if namespace == "" {
+		namespace = names.Namespace
+	}
+
 	mgr, err := ctrl.NewManager(restConfig, ctrl.Options{
 		Scheme:             scheme,
 		MetricsBindAddress: metricsAddr,
@@ -89,6 +94,8 @@ func main() {
 		LeaderElectionID:   "ptp.openshift.io",
 		Namespace:          namespace,
 		TLSOpts:            []func(config *tls.Config){disableHTTP2},
+		// AMQ readiness checks list pods directly in the broker namespace.
+		ClientDisableCacheFor: []client.Object{&corev1.Pod{}},
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
