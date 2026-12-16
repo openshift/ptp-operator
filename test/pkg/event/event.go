@@ -647,6 +647,10 @@ func ConfigureRoles() error {
 }
 
 func CreateConsumerServiceAccount() error {
+	labels := map[string]string{}
+	if Secured() {
+		labels[testOwnerLabel] = testOwnerValue
+	}
 	aServiceAccount := corev1.ServiceAccount{
 		TypeMeta: v1.TypeMeta{
 			Kind:       "ServiceAccount",
@@ -655,6 +659,7 @@ func CreateConsumerServiceAccount() error {
 		ObjectMeta: v1.ObjectMeta{
 			Name:      ConsumerSaName,
 			Namespace: ConsumerNamespace,
+			Labels:    labels,
 		},
 	}
 
@@ -663,6 +668,10 @@ func CreateConsumerServiceAccount() error {
 }
 
 func CreateConsumerService() error {
+	labels := map[string]string{"name": ConsumerServiceName}
+	if Secured() {
+		labels[testOwnerLabel] = testOwnerValue
+	}
 	aService := corev1.Service{
 		TypeMeta: v1.TypeMeta{
 			Kind:       "Service",
@@ -671,6 +680,7 @@ func CreateConsumerService() error {
 		ObjectMeta: v1.ObjectMeta{
 			Name:      ConsumerServiceName,
 			Namespace: ConsumerNamespace,
+			Labels:    labels,
 		},
 		Spec: corev1.ServiceSpec{
 			Ports:    []corev1.ServicePort{{Name: "sub-port", Port: 9043}},
@@ -685,9 +695,18 @@ func CreateConsumerService() error {
 
 // DeleteConsumerNamespace removes the consumer namespace. In secured
 // mode, if the namespace existed before the test (e.g. cloud-events
-// created by another component), only the consumer pod and service are
-// deleted instead of the whole namespace.
+// created by another component), only test-labelled resources are
+// deleted instead of the whole namespace. After cleanup, the namespace
+// is reset to the plaintext default for subsequent tests.
 func DeleteConsumerNamespace() error {
+	// Reset the namespace and created-by-test flag after cleanup so
+	// subsequent tests target the plaintext namespace regardless of
+	// whether this cleanup succeeded or failed.
+	defer func() {
+		ConsumerNamespace = ConsumerNamespacePlaintext
+		securedNsCreatedByTest = false
+	}()
+
 	if err := checkConsumerNamespace(); err != nil {
 		return err
 	}
@@ -695,12 +714,9 @@ func DeleteConsumerNamespace() error {
 		return nil
 	}
 	if Secured() && !securedNsCreatedByTest {
-		// Namespace was not created by the test — delete only test
-		// resources, not the namespace itself.
-		ctx := context.TODO()
-		_ = client.Client.CoreV1().Pods(ConsumerNamespace).Delete(ctx, ConsumerPodName, metav1.DeleteOptions{})
-		_ = client.Client.CoreV1().Services(ConsumerNamespace).Delete(ctx, ConsumerServiceName, metav1.DeleteOptions{})
-		_ = client.Client.CoreV1().ServiceAccounts(ConsumerNamespace).Delete(ctx, ConsumerSaName, metav1.DeleteOptions{})
+		// Namespace was not created by the test — delete only
+		// test-labelled resources, not the namespace itself.
+		deleteTestOwnedResources(ConsumerNamespace)
 		return nil
 	}
 	err := namespaces.Delete(ConsumerNamespace, client.Client)
@@ -708,6 +724,48 @@ func DeleteConsumerNamespace() error {
 		return fmt.Errorf("could not delete namespace=%s, err=%s", ConsumerNamespace, err)
 	}
 	return nil
+}
+
+// testOwnerLabel is applied to every resource the conformance test
+// creates in a potentially shared namespace (e.g. cloud-events).
+// Cleanup deletes only resources carrying this label.
+const testOwnerLabel = "ptp-operator.test/owner"
+const testOwnerValue = "conformance"
+
+// deleteTestOwnedResources removes pods, services, service accounts,
+// secrets and configmaps carrying the testOwnerLabel in the given
+// namespace. Resources without the label are left untouched.
+func deleteTestOwnedResources(ns string) {
+	ctx := context.TODO()
+	sel := testOwnerLabel + "=" + testOwnerValue
+	opts := metav1.ListOptions{LabelSelector: sel}
+	delOpts := metav1.DeleteOptions{}
+
+	if pods, err := client.Client.CoreV1().Pods(ns).List(ctx, opts); err == nil {
+		for i := range pods.Items {
+			_ = client.Client.CoreV1().Pods(ns).Delete(ctx, pods.Items[i].Name, delOpts)
+		}
+	}
+	if svcs, err := client.Client.CoreV1().Services(ns).List(ctx, opts); err == nil {
+		for i := range svcs.Items {
+			_ = client.Client.CoreV1().Services(ns).Delete(ctx, svcs.Items[i].Name, delOpts)
+		}
+	}
+	if sas, err := client.Client.CoreV1().ServiceAccounts(ns).List(ctx, opts); err == nil {
+		for i := range sas.Items {
+			_ = client.Client.CoreV1().ServiceAccounts(ns).Delete(ctx, sas.Items[i].Name, delOpts)
+		}
+	}
+	if secrets, err := client.Client.CoreV1().Secrets(ns).List(ctx, opts); err == nil {
+		for i := range secrets.Items {
+			_ = client.Client.CoreV1().Secrets(ns).Delete(ctx, secrets.Items[i].Name, delOpts)
+		}
+	}
+	if cms, err := client.Client.CoreV1().ConfigMaps(ns).List(ctx, opts); err == nil {
+		for i := range cms.Items {
+			_ = client.Client.CoreV1().ConfigMaps(ns).Delete(ctx, cms.Items[i].Name, delOpts)
+		}
+	}
 }
 
 const DeleteBackground = "deleteBackground"

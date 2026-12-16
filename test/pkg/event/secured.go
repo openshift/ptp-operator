@@ -197,8 +197,12 @@ func ProvisionSecuredCerts(nodeNameFull string) error {
 	}
 	for _, s := range consumerSecrets {
 		secret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: s.name, Namespace: ConsumerNamespace},
-			Data:       s.data,
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      s.name,
+				Namespace: ConsumerNamespace,
+				Labels:    map[string]string{testOwnerLabel: testOwnerValue},
+			},
+			Data: s.data,
 		}
 		if _, err := client.Client.CoreV1().Secrets(ConsumerNamespace).Create(ctx, secret, metav1.CreateOptions{}); err != nil {
 			return fmt.Errorf("create consumer secret %s: %w", s.name, err)
@@ -220,8 +224,12 @@ func ProvisionSecuredCerts(nodeNameFull string) error {
 		consumerClientCertPath, consumerClientKeyPath, consumerTokenPath)
 
 	cm := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: consumerAuthConfigCM, Namespace: ConsumerNamespace},
-		Data:       map[string]string{"config.json": authJSON},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      consumerAuthConfigCM,
+			Namespace: ConsumerNamespace,
+			Labels:    map[string]string{testOwnerLabel: testOwnerValue},
+		},
+		Data: map[string]string{"config.json": authJSON},
 	}
 	if _, err := client.Client.CoreV1().ConfigMaps(ConsumerNamespace).Create(ctx, cm, metav1.CreateOptions{}); err != nil {
 		return fmt.Errorf("create consumer auth config: %w", err)
@@ -287,10 +295,10 @@ func getPublisherCABundle() ([]byte, error) {
 
 // CleanupSecuredCerts removes the test-provisioned resources from the
 // publisher namespace. Consumer-namespace resources are cleaned up when
-// DeleteConsumerNamespace deletes the entire namespace. Also resets
-// ConsumerNamespace to the plaintext default for subsequent tests.
+// DeleteConsumerNamespace deletes the entire namespace.
+// NOTE: does NOT reset ConsumerNamespace — that is done by
+// DeleteConsumerNamespace after it has deleted from the correct namespace.
 func CleanupSecuredCerts() {
-	defer func() { ConsumerNamespace = ConsumerNamespacePlaintext }()
 	ctx := context.TODO()
 	// Delete the publisher client TLS Secret.
 	if err := client.Client.CoreV1().Secrets(ProducerNamespace).Delete(ctx, publisherClientCertsSecret, metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
@@ -316,7 +324,7 @@ func createSecuredConsumerApp(nodeNameFull string) error {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      ConsumerPodName,
 			Namespace: ConsumerNamespace,
-			Labels:    map[string]string{"app.kubernetes.io/name": "consumer"},
+			Labels:    map[string]string{"app.kubernetes.io/name": "consumer", testOwnerLabel: testOwnerValue},
 		},
 		Spec: corev1.PodSpec{
 			Volumes: []corev1.Volume{
@@ -373,12 +381,11 @@ func createSecuredConsumerApp(nodeNameFull string) error {
 	}
 
 	// If the namespace already exists (e.g. cloud-events created by another
-	// component), delete only the consumer pod and secrets — do not delete the
+	// component), delete only test-labelled resources — do not delete the
 	// namespace itself. Track whether we created it so cleanup knows.
 	nsExisted := namespaces.IsPresent(ConsumerNamespace, client.Client)
 	if nsExisted {
-		// Clean up stale consumer resources from a previous test run.
-		_ = client.Client.CoreV1().Pods(ConsumerNamespace).Delete(context.TODO(), ConsumerPodName, metav1.DeleteOptions{})
+		deleteTestOwnedResources(ConsumerNamespace)
 		securedNsCreatedByTest = false
 	} else {
 		labels := map[string]string{
@@ -443,17 +450,27 @@ func PublisherRejectsUnauthenticated(publisherPod *corev1.Pod, nodeNameFull stri
 	command := UnauthenticatedProbeCurlArgs(url)
 
 	stdout, stderr, err := pods.ExecCommand(client.Client, false, publisherPod, pkg.PtpContainerName, command)
-	if err != nil {
-		if IsCertificateRejection(stderr.String()) {
-			logrus.Infof("Unauthenticated curl TLS handshake rejected (expected for mTLS): %v (stderr: %s)", err, stderr.String())
+	return ClassifyUnauthResponse(stdout.String(), stderr.String(), err)
+}
+
+// ClassifyUnauthResponse interprets the result of an unauthenticated
+// curl probe. It is a pure function extracted for unit testing.
+//   - exec error + certificate rejection in stderr → (0, nil): expected mTLS rejection
+//   - exec error + empty or non-certificate stderr → (0, error): real failure
+//   - no exec error + parseable HTTP status         → (status, nil)
+//   - no exec error + unparseable output            → (0, error)
+func ClassifyUnauthResponse(stdout, stderr string, execErr error) (int, error) {
+	if execErr != nil {
+		if IsCertificateRejection(stderr) {
+			logrus.Infof("Unauthenticated curl TLS handshake rejected (expected for mTLS): %v (stderr: %s)", execErr, stderr)
 			return 0, nil
 		}
-		return 0, fmt.Errorf("unauthenticated curl failed with non-TLS error: %w (stderr: %s)", err, stderr.String())
+		return 0, fmt.Errorf("unauthenticated curl failed with non-TLS error: %w (stderr: %s)", execErr, stderr)
 	}
 
-	code, parseErr := strconv.Atoi(strings.TrimSpace(stdout.String()))
+	code, parseErr := strconv.Atoi(strings.TrimSpace(stdout))
 	if parseErr != nil {
-		return 0, fmt.Errorf("unexpected curl output %q: %w", stdout.String(), parseErr)
+		return 0, fmt.Errorf("unexpected curl output %q: %w", stdout, parseErr)
 	}
 	return code, nil
 }

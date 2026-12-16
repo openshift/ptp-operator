@@ -1,6 +1,8 @@
 package event
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -95,5 +97,95 @@ func TestUnauthenticatedProbeCurlArgs(t *testing.T) {
 	}
 	if args[len(args)-1] != url {
 		t.Errorf("UnauthenticatedProbeCurlArgs last arg should be the URL, got %q", args[len(args)-1])
+	}
+}
+
+func TestClassifyUnauthResponse(t *testing.T) {
+	tests := []struct {
+		name       string
+		stdout     string
+		stderr     string
+		execErr    error
+		wantCode   int
+		wantErr    bool
+		wantErrMsg string
+	}{
+		{
+			name:     "certificate rejection (exec error + cert stderr)",
+			stdout:   "",
+			stderr:   "curl: (56) OpenSSL SSL_read: tlsv13 alert certificate required",
+			execErr:  fmt.Errorf("exit code 56"),
+			wantCode: 0,
+			wantErr:  false,
+		},
+		{
+			name:       "exec error with empty stderr (must return error)",
+			stdout:     "",
+			stderr:     "",
+			execErr:    fmt.Errorf("unable to upgrade connection: container not found"),
+			wantCode:   0,
+			wantErr:    true,
+			wantErrMsg: "non-TLS error",
+		},
+		{
+			name:       "exec error with non-certificate stderr (must return error)",
+			stdout:     "",
+			stderr:     "curl: (56) Recv failure: Connection reset by peer",
+			execErr:    fmt.Errorf("exit code 56"),
+			wantCode:   0,
+			wantErr:    true,
+			wantErrMsg: "non-TLS error",
+		},
+		{
+			name:     "HTTP 401 returned",
+			stdout:   "401",
+			stderr:   "",
+			execErr:  nil,
+			wantCode: 401,
+			wantErr:  false,
+		},
+		{
+			name:     "HTTP 403 returned",
+			stdout:   "403",
+			stderr:   "",
+			execErr:  nil,
+			wantCode: 403,
+			wantErr:  false,
+		},
+		{
+			name:     "HTTP 200 returned",
+			stdout:   "200",
+			stderr:   "",
+			execErr:  nil,
+			wantCode: 200,
+			wantErr:  false,
+		},
+		{
+			name:       "unparseable output",
+			stdout:     "not-a-number",
+			stderr:     "",
+			execErr:    nil,
+			wantCode:   0,
+			wantErr:    true,
+			wantErrMsg: "unexpected curl output",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			code, err := ClassifyUnauthResponse(tc.stdout, tc.stderr, tc.execErr)
+			if code != tc.wantCode {
+				t.Errorf("code = %d, want %d", code, tc.wantCode)
+			}
+			if tc.wantErr && err == nil {
+				t.Error("expected error, got nil")
+			}
+			if !tc.wantErr && err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
+			if tc.wantErrMsg != "" && err != nil && !strings.Contains(err.Error(), tc.wantErrMsg) {
+				t.Errorf("error %q should contain %q", err.Error(), tc.wantErrMsg)
+			}
+		})
 	}
 }
