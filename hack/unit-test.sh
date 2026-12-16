@@ -11,6 +11,11 @@ grep -vE "zz_generated|mock_|/test/|vendor/|/bin/" coverage.raw.out > coverage.o
 go test ./test/pkg/ptphelper/... ./test/pkg/ptptesthelper/... ./test/pkg/pods/...
 # Pure testconfig unit tests (exclude discovery helpers that need a live cluster).
 go test ./test/pkg/testconfig/ -run 'TestClockNodeInfo|TestHasGNSSDeviceWrapperFindsSibling|TestPreferDiffNodeSolution|TestStripPhc2sysRealtimeOpts|TestIsTelcoGMMode|TestDirectConnectionTopologySolutions' -count=1
+# Standalone test tools (profiling harness helpers, ptp-configure). Guarded like
+# gnss-sim because coverage-gate.sh also runs this on the base ref.
+if [ -d test/tools ]; then
+	go test ./test/tools/...
+fi
 if [ -d ptp-tools/gnss-sim ]; then
 	(cd ptp-tools/gnss-sim && go test ./...)
 fi
