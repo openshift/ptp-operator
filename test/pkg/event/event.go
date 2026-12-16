@@ -421,7 +421,9 @@ func DeployConsumer(nodeNameFull string) (cleanup func(), err error) {
 		return nop, err
 	}
 	return func() {
-		_ = DeleteConsumerNamespace()
+		if err := DeleteConsumerNamespace(); err != nil {
+			logrus.Warnf("plaintext consumer cleanup: %v", err)
+		}
 	}, nil
 }
 
@@ -643,8 +645,9 @@ func DumpPushEventDeliveryDiagnostics(publisherPod *corev1.Pod) {
 	}
 
 	// Query the publisher subscription endpoint to verify subscriptions persist.
+	// Use the same bounded context so the exec cannot outlive the diagnostic window.
 	curlArgs := CepLocalCurlArgs("/subscriptions")
-	buf, stderr, err := pods.ExecCommand(testclient.Client, false, publisherPod, pkg.EventProxyContainerName, curlArgs)
+	buf, stderr, err := pods.ExecCommandCtx(ctx, testclient.Client, false, publisherPod, pkg.EventProxyContainerName, curlArgs)
 	if err != nil {
 		logrus.Errorf("Publisher diagnostics: subscription query failed: %v (stderr: %s)", err, stderr.String())
 	} else {
@@ -840,8 +843,16 @@ func DeleteConsumerNamespace() error {
 	if err := checkConsumerNamespace(); err != nil {
 		return err
 	}
-	if !namespaces.IsPresent(ConsumerNamespace, client.Client) {
+	// Use a direct GET instead of IsPresent so non-NotFound errors
+	// (e.g. network failures) are surfaced rather than silently
+	// treated as "namespace absent".
+	_, getErr := testclient.Client.CoreV1().Namespaces().Get(
+		context.TODO(), ConsumerNamespace, metav1.GetOptions{})
+	if kerrors.IsNotFound(getErr) {
 		return nil
+	}
+	if getErr != nil {
+		return fmt.Errorf("check namespace %s: %w", ConsumerNamespace, getErr)
 	}
 	if Secured() && securedNsUID == "" {
 		// Shared namespace: remove only test-labelled resources.
@@ -854,8 +865,9 @@ func DeleteConsumerNamespace() error {
 	if err != nil {
 		return fmt.Errorf("could not delete namespace=%s: %w", ConsumerNamespace, err)
 	}
+	// Return the timeout as an error so callers know cleanup is incomplete.
 	if waitErr := namespaces.WaitForDeletion(client.Client, ConsumerNamespace, sidecarNamespaceDeleteTimeout); waitErr != nil {
-		logrus.Warnf("namespace %s still terminating after %s: %v", ConsumerNamespace, sidecarNamespaceDeleteTimeout, waitErr)
+		return fmt.Errorf("namespace %s deletion timeout: %w", ConsumerNamespace, waitErr)
 	}
 	return nil
 }

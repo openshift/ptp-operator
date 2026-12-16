@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	corev1 "k8s.io/api/core/v1"
 )
 
 func TestIsCertificateRejection(t *testing.T) {
@@ -352,4 +354,27 @@ func TestClassifyUnauthResponse(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestShouldRestoreSnapshot(t *testing.T) {
+	t.Run("nil Secret — resource did not pre-exist, should delete", func(t *testing.T) {
+		if ShouldRestoreSecret(nil) {
+			t.Error("ShouldRestoreSecret(nil) = true, want false")
+		}
+	})
+	t.Run("non-nil Secret — resource pre-existed, should restore", func(t *testing.T) {
+		if !ShouldRestoreSecret(&corev1.Secret{}) {
+			t.Error("ShouldRestoreSecret(&Secret{}) = false, want true")
+		}
+	})
+	t.Run("nil ConfigMap — delete", func(t *testing.T) {
+		if ShouldRestoreConfigMap(nil) {
+			t.Error("ShouldRestoreConfigMap(nil) = true, want false")
+		}
+	})
+	t.Run("non-nil ConfigMap — restore", func(t *testing.T) {
+		if !ShouldRestoreConfigMap(&corev1.ConfigMap{}) {
+			t.Error("ShouldRestoreConfigMap(&ConfigMap{}) = false, want true")
+		}
+	})
 }

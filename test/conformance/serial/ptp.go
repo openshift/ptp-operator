@@ -6657,6 +6657,9 @@ func setupOsClockSyncStateEvents(nodeName string) osClockEventContext {
 	}
 	logrus.Info("Deploy consumer app for OsClockSyncStateChange monitoring")
 	consumerCleanup, deployErr := event.DeployConsumer(nodeName)
+	// Register cleanup immediately so a Fail in readiness/monitoring
+	// does not leak the consumer, CRB, or publisher inputs.
+	DeferCleanup(consumerCleanup)
 	if deployErr != nil {
 		if event.Secured() {
 			Fail(fmt.Sprintf("PTP events not available (secured mode must not skip): %s", deployErr))
@@ -6669,7 +6672,6 @@ func setupOsClockSyncStateEvents(nodeName string) osClockEventContext {
 			Fail(fmt.Sprintf("Consumer app not ready (secured mode must not skip): %s", waitErr))
 		}
 		logrus.Warnf("Consumer app not ready: %s; skipping OsClockSyncStateChange checks", waitErr)
-		consumerCleanup()
 		return ctx
 	}
 	event.InitPubSub()
@@ -6683,16 +6685,16 @@ func setupOsClockSyncStateEvents(nodeName string) osClockEventContext {
 		logrus.Warnf("Could not start event monitoring: %s; skipping OsClockSyncStateChange checks", monErr)
 		event.PubSub.Unsubscribe(string(ptpEvent.OsClockSyncStateChange), subscriberID)
 		event.PubSub.Close()
-		consumerCleanup()
 		return ctx
 	}
 	ctx.ch = ch
 	ctx.available = true
+	// Override DeferCleanup with the full cleanup chain (LIFO: monitor
+	// cleanup runs before the earlier consumer cleanup).
 	DeferCleanup(func() {
 		stopMonitor(termMonitor)
 		event.PubSub.Unsubscribe(string(ptpEvent.OsClockSyncStateChange), subscriberID)
 		event.PubSub.Close()
-		consumerCleanup()
 	})
 	return ctx
 }
@@ -6776,6 +6778,9 @@ func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replay
 	}
 	logrus.Info("Deploy consumer app for BC clock class event monitoring")
 	consumerCleanup, deployErr := event.DeployConsumer(nodeName)
+	// Register cleanup immediately so a Fail in readiness/monitoring
+	// does not leak the consumer, CRB, or publisher inputs.
+	DeferCleanup(consumerCleanup)
 	if deployErr != nil {
 		if event.Secured() {
 			Fail(fmt.Sprintf("PTP events not available (secured mode must not skip): %s", deployErr))
@@ -6788,16 +6793,11 @@ func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replay
 			Fail(fmt.Sprintf("Consumer app not ready (secured mode must not skip): %s", waitErr))
 		}
 		logrus.Warnf("Consumer app not ready: %s; skipping event checks", waitErr)
-		consumerCleanup()
 		return ctx
 	}
 	event.InitPubSub()
 	var eventCleanup func()
 	// Subscribe first, then start the log monitor before seeding initial state.
-	// The daemon can publish its first LOCKED event while PushInitialEvents is
-	// still waiting for CurrentState; a monitor started afterwards would miss
-	// that push and the first attempt would wait a full timeout for a state
-	// that is already LOCKED.
 	ctx.subs, eventCleanup = event.SubscribeToGMChangeEvents(100, false, 0)
 	termMonitor, monErr := event.MonitorPodLogsRegex(monitorCtx)
 	if monErr != nil {
@@ -6809,9 +6809,6 @@ func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replay
 		ctx.available = true
 	}
 	if ctx.available && replayInitial {
-		// GNSS is not part of the BC clockClass path and is absent on a BC-only
-		// config, so requiring it stalled the replay for the whole timeout and
-		// delayed the initial clockClass/state events the wait needs.
 		missing, pushErr := event.PushInitialEvents([]string{
 			string(ptpEvent.PtpClockClassChange),
 			string(ptpEvent.PtpStateChange),
@@ -6822,13 +6819,13 @@ func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replay
 			logrus.Warnf("PushInitialEvents: timed out waiting for topics: %v", missing)
 		}
 	}
+	// Additional cleanup (LIFO: runs before the earlier consumer DeferCleanup).
 	DeferCleanup(func() {
 		if termMonitor != nil {
 			stopMonitor(termMonitor)
 		}
 		eventCleanup()
 		event.PubSub.Close()
-		consumerCleanup()
 	})
 	return ctx
 }

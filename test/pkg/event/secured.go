@@ -599,13 +599,19 @@ func DeploySecuredConsumer(nodeNameFull string) (cleanup func(), err error) {
 	ctx := context.TODO()
 
 	// --- Save publisher inputs before any mutation ---
+	// Fail on non-NotFound errors so a transient GET failure doesn't
+	// cause cleanup to delete a pre-existing resource.
 	var origPubSecret *corev1.Secret
 	var origPubCACM *corev1.ConfigMap
 	if s, getErr := client.Client.CoreV1().Secrets(ProducerNamespace).Get(ctx, publisherClientCertsSecret, metav1.GetOptions{}); getErr == nil {
 		origPubSecret = s.DeepCopy()
+	} else if !kerrors.IsNotFound(getErr) {
+		return nopCleanup, fmt.Errorf("snapshot publisher client Secret: %w", getErr)
 	}
 	if cm, getErr := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Get(ctx, publisherClientCAConfigMap, metav1.GetOptions{}); getErr == nil {
 		origPubCACM = cm.DeepCopy()
+	} else if !kerrors.IsNotFound(getErr) {
+		return nopCleanup, fmt.Errorf("snapshot publisher client CA ConfigMap: %w", getErr)
 	}
 
 	// Build the cleanup function that captures saved state via closure.
@@ -636,30 +642,40 @@ func DeploySecuredConsumer(nodeNameFull string) (cleanup func(), err error) {
 		if errs := deleteTestOwnedResources(ConsumerNamespace); len(errs) > 0 {
 			logrus.Warnf("deleteTestOwnedResources(%s): %v", ConsumerNamespace, errs)
 		}
-		waitForPodGone(ConsumerNamespace, ConsumerPodName, 60*time.Second)
-		waitForPodGone(ConsumerNamespace, "trust-probe", 30*time.Second)
+		if err := waitForPodGone(ConsumerNamespace, ConsumerPodName, 60*time.Second); err != nil {
+			cleanup()
+			return nopCleanup, fmt.Errorf("previous consumer pod still running: %w", err)
+		}
+		if err := waitForPodGone(ConsumerNamespace, "trust-probe", 30*time.Second); err != nil {
+			logrus.Warnf("trust-probe pod still present: %v", err)
+		}
 		securedNsUID = "" // shared, not owned
 	} else if kerrors.IsNotFound(nsErr) {
-		labels := map[string]string{
-			"security.openshift.io/scc.podSecurityLabelSync": "false",
-			"pod-security.kubernetes.io/audit":               "privileged",
-			"pod-security.kubernetes.io/enforce":             "privileged",
-			"pod-security.kubernetes.io/warn":                "privileged",
-			"openshift.io/cluster-monitoring":                "true",
+		nsObj := &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: ConsumerNamespace,
+				Labels: map[string]string{
+					"security.openshift.io/scc.podSecurityLabelSync": "false",
+					"pod-security.kubernetes.io/audit":               "privileged",
+					"pod-security.kubernetes.io/enforce":             "privileged",
+					"pod-security.kubernetes.io/warn":                "privileged",
+					"openshift.io/cluster-monitoring":                "true",
+				},
+			},
 		}
-		if err := namespaces.Create(ConsumerNamespace, client.Client, labels); err != nil {
-			if kerrors.IsAlreadyExists(err) {
-				securedNsUID = "" // raced with another creator
+		// Call the clientset directly (not namespaces.Create) so
+		// AlreadyExists is returned instead of swallowed, and the
+		// UID is obtained from the returned object without a re-GET.
+		created, createErr := client.Client.CoreV1().Namespaces().Create(ctx, nsObj, metav1.CreateOptions{})
+		if createErr != nil {
+			if kerrors.IsAlreadyExists(createErr) {
+				securedNsUID = "" // raced with another creator → shared
 			} else {
 				cleanup()
-				return nopCleanup, fmt.Errorf("could not create namespace=%s: %w", ConsumerNamespace, err)
+				return nopCleanup, fmt.Errorf("could not create namespace=%s: %w", ConsumerNamespace, createErr)
 			}
 		} else {
-			// Record UID only on successful create.
-			created, getErr := client.Client.CoreV1().Namespaces().Get(ctx, ConsumerNamespace, metav1.GetOptions{})
-			if getErr == nil {
-				securedNsUID = created.UID
-			}
+			securedNsUID = created.UID
 		}
 	} else {
 		cleanup()
@@ -716,6 +732,11 @@ func buildSecuredCleanup(origPubSecret *corev1.Secret, origPubCACM *corev1.Confi
 		if errs := deleteTestOwnedResources(ConsumerNamespace); len(errs) > 0 {
 			logrus.Warnf("secured cleanup: deleteTestOwnedResources: %v", errs)
 		}
+		// Wait for the consumer pod to terminate before removing the
+		// CRB and publisher inputs it depends on.
+		if err := waitForPodGone(ConsumerNamespace, ConsumerPodName, 60*time.Second); err != nil {
+			logrus.Warnf("secured cleanup: %v", err)
+		}
 
 		// 2. CRB (cluster-scoped).
 		deleteConsumerAuthDelegator()
@@ -726,6 +747,18 @@ func buildSecuredCleanup(origPubSecret *corev1.Secret, origPubCACM *corev1.Confi
 		// 4. Namespace: delete if test-created (UID precondition), leave if shared.
 		deleteSecuredNamespace()
 	}
+}
+
+// ShouldRestoreSecret returns true when a pre-existing Secret snapshot
+// was captured, meaning cleanup should restore rather than delete.
+func ShouldRestoreSecret(snapshot *corev1.Secret) bool {
+	return snapshot != nil
+}
+
+// ShouldRestoreConfigMap returns true when a pre-existing ConfigMap
+// snapshot was captured, meaning cleanup should restore rather than delete.
+func ShouldRestoreConfigMap(snapshot *corev1.ConfigMap) bool {
+	return snapshot != nil
 }
 
 // restoreOrDeletePublisherInput restores pre-existing publisher inputs or
@@ -798,18 +831,19 @@ func deleteSecuredNamespace() {
 	}
 }
 
-// waitForPodGone waits for a pod to disappear, used before recreating
-// fixed-name resources.
-func waitForPodGone(ns, name string, timeout time.Duration) {
+// waitForPodGone waits for a pod to disappear. Returns nil if the pod
+// is already gone or disappears within the timeout; returns an error on
+// timeout so the caller can decide whether to abort.
+func waitForPodGone(ns, name string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		_, err := client.Client.CoreV1().Pods(ns).Get(context.TODO(), name, metav1.GetOptions{})
 		if kerrors.IsNotFound(err) {
-			return
+			return nil
 		}
 		time.Sleep(2 * time.Second)
 	}
-	logrus.Warnf("pod %s/%s still exists after %s", ns, name, timeout)
+	return fmt.Errorf("pod %s/%s still exists after %s", ns, name, timeout)
 }
 
 // buildSecuredConsumerPod returns the pod spec for the secured consumer.

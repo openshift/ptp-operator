@@ -26,9 +26,15 @@ import (
 	"k8s.io/utils/pointer"
 )
 
-// ExecCommand runs command in the pod and returns buffer output
-// If mergeOutput is true, stderr will be merged into stdout, otherwise they are separate
+// ExecCommand runs command in the pod and returns buffer output.
+// If mergeOutput is true, stderr will be merged into stdout, otherwise they are separate.
+// Uses an unbounded context; prefer ExecCommandCtx when a deadline is needed.
 func ExecCommand(cs *testclient.ClientSet, mergeOutput bool, pod *corev1.Pod, containerName string, command []string) (stdoutBuf, stderrBuf bytes.Buffer, err error) {
+	return ExecCommandCtx(context.Background(), cs, mergeOutput, pod, containerName, command)
+}
+
+// ExecCommandCtx is like ExecCommand but accepts a context for deadline/cancellation control.
+func ExecCommandCtx(ctx context.Context, cs *testclient.ClientSet, mergeOutput bool, pod *corev1.Pod, containerName string, command []string) (stdoutBuf, stderrBuf bytes.Buffer, err error) {
 	req := testclient.Client.CoreV1().RESTClient().
 		Post().
 		Namespace(pod.Namespace).
@@ -52,7 +58,7 @@ func ExecCommand(cs *testclient.ClientSet, mergeOutput bool, pod *corev1.Pod, co
 	}
 
 	// Always stream to separate buffers first
-	err = exec.StreamWithContext(context.Background(), remotecommand.StreamOptions{
+	err = exec.StreamWithContext(ctx, remotecommand.StreamOptions{
 		Stdin:  nil, // No stdin for non-interactive commands
 		Stdout: &stdoutBuf,
 		Stderr: &stderrBuf,
