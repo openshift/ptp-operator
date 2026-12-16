@@ -274,31 +274,12 @@ func GetClockIfRoles(Ifs []string, nodeName *string) (roleInt []MetricRole, err 
 }
 
 // getIfaceAlias generates the PHC iface alias used in openshift_ptp_* metrics.
-// Must stay aligned with linuxptp-daemon/cloud-event-proxy GetAlias:
+// It mirrors linuxptp-daemon/cloud-event-proxy GetAlias:
 //
 //	ens2f0 -> ens2fx, ens2f0np0 -> ens2fx, ens1f0.100 -> ens1fx.100
 func getIfaceAlias(ifname string) string {
-	if ifname == "" {
-		return ""
-	}
-	if alreadyAliasedPattern.MatchString(ifname) {
-		return ifname
-	}
-	matches := ifaceAliasPattern.FindStringSubmatch(ifname)
-	if len(matches) < 3 {
-		return ifname
-	}
-	alias := matches[1] + "x"
-	if len(matches) > 3 && matches[3] != "" {
-		alias += matches[3]
-	}
-	return alias
+	return pkg.GetAliasValue(ifname)
 }
-
-var (
-	alreadyAliasedPattern = regexp.MustCompile(`^(.+?)x(\..+)?$`)
-	ifaceAliasPattern     = regexp.MustCompile(`^(.+?)(\d+)(?:np\d+)?(\..+)?$`)
-)
 
 // gets a metric value string for a given node and interface
 func getMetric(nodeName, aIf, metricName string) (metric string, err error) {

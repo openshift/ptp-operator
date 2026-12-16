@@ -95,13 +95,29 @@ const (
 	DefaultApiVersion  = "2.0"
 )
 
+// defaultDaemonNodeSelector is the node selector baked into the DaemonSet
+// template (bindata/linuxptp/ptp-daemon.yaml).  setDaemonNodeSelector only
+// replaces it when the operator config carries a non-empty override, so this
+// value is the effective selector for all code paths that need to match the
+// same set of nodes as the DaemonSet when no override is configured.
+var defaultDaemonNodeSelector = map[string]string{"kubernetes.io/os": "linux"}
+
+// effectiveDaemonNodeSelector returns the configured DaemonNodeSelector when
+// non-empty, or defaultDaemonNodeSelector otherwise.
+func effectiveDaemonNodeSelector(configured map[string]string) map[string]string {
+	if len(configured) > 0 {
+		return configured
+	}
+	return defaultDaemonNodeSelector
+}
+
 // +kubebuilder:rbac:groups=ptp.openshift.io,resources=ptpoperatorconfigs,verbs=get;list;watch;create,namespace=openshift-ptp
 // +kubebuilder:rbac:groups=ptp.openshift.io,resources=ptpoperatorconfigs/finalizers,verbs=update,namespace=openshift-ptp
 // +kubebuilder:rbac:groups=config.openshift.io,resources=infrastructures,verbs=get;list;watch
 // +kubebuilder:rbac:groups=config.openshift.io,resources=apiservers,verbs=get;list;watch
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;delete,namespace=openshift-ptp
-// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;patch
-// +kubebuilder:rbac:groups="",resources=services,resourceNames=ptp-event-publisher-server,verbs=delete
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;patch,namespace=openshift-ptp
+// +kubebuilder:rbac:groups="",resources=services,resourceNames=ptp-event-publisher-server,verbs=delete,namespace=openshift-ptp
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterrolebindings,verbs=create;list;watch
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterrolebindings,resourceNames=linuxptp-daemon-auth-delegator,verbs=get;update;patch;delete
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,resourceNames="system:auth-delegator",verbs=bind
@@ -352,7 +368,7 @@ func (r *PtpOperatorConfigReconciler) syncLinuxptpDaemon(ctx context.Context, de
 	authEnabled := data.Data["EnableEventAuth"] == true
 	selector := map[string]string(nil)
 	if authEnabled {
-		selector = defaultCfg.Spec.DaemonNodeSelector
+		selector = effectiveDaemonNodeSelector(defaultCfg.Spec.DaemonNodeSelector)
 	}
 	certNodes, err := eventCertificateNodes(nodeList, selector, authEnabled)
 	if err != nil {

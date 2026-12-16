@@ -59,6 +59,7 @@ const (
 	PtpSlave2NodeLabel         = "ptp/test-slave2"
 	TimeoutIn30Seconds         = 30 * time.Second
 	TimeoutIn1Minute           = 1 * time.Minute
+	TimeoutIn2Minutes          = 2 * time.Minute
 	TimeoutIn3Minutes          = 3 * time.Minute
 	TimeoutIn5Minutes          = 5 * time.Minute
 	TimeoutIn10Minutes         = 10 * time.Minute

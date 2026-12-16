@@ -85,6 +85,40 @@ func TestEventCertificateNodesRequireEmptyValueSelectorKey(t *testing.T) {
 	require.Equal(t, []eventCertNode{{Name: "worker.second.example", ShortName: "worker"}}, selected)
 }
 
+func TestEffectiveDaemonNodeSelectorDefault(t *testing.T) {
+	// When DaemonNodeSelector is empty the effective selector must be the
+	// DaemonSet template default ("kubernetes.io/os: linux") so that
+	// event certificate nodes match only the nodes the DaemonSet targets.
+	got := effectiveDaemonNodeSelector(map[string]string{})
+	require.Equal(t, map[string]string{"kubernetes.io/os": "linux"}, got)
+}
+
+func TestEffectiveDaemonNodeSelectorOverride(t *testing.T) {
+	custom := map[string]string{"ptp": "true"}
+	got := effectiveDaemonNodeSelector(custom)
+	require.Equal(t, custom, got)
+}
+
+func TestEventCertificateNodesEmptySelectorExcludesNonLinux(t *testing.T) {
+	// Simulate the reconciler path: auth enabled, DaemonNodeSelector empty.
+	// effectiveDaemonNodeSelector returns {"kubernetes.io/os": "linux"}, so a
+	// Windows node must be excluded while a Linux node is included.
+	nodes := &corev1.NodeList{Items: []corev1.Node{
+		{ObjectMeta: metav1.ObjectMeta{
+			Name:   "linux-worker.example.com",
+			Labels: map[string]string{"kubernetes.io/os": "linux"},
+		}},
+		{ObjectMeta: metav1.ObjectMeta{
+			Name:   "windows-worker.example.com",
+			Labels: map[string]string{"kubernetes.io/os": "windows"},
+		}},
+	}}
+	selector := effectiveDaemonNodeSelector(map[string]string{}) // empty → default
+	certs, err := eventCertificateNodes(nodes, selector, true)
+	require.NoError(t, err)
+	require.Equal(t, []eventCertNode{{Name: "linux-worker.example.com", ShortName: "linux-worker"}}, certs)
+}
+
 func TestEventPodNodeLabels(t *testing.T) {
 	controller := true
 	owner := metav1.OwnerReference{Kind: "DaemonSet", Name: "linuxptp-daemon", Controller: &controller}

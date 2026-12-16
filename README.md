@@ -324,6 +324,10 @@ The names of these ptp4l configurations will be used and listed under the ptpSet
 
 ## Test Coverage
 
+The serial conformance suite includes simulated T-GM and T-BC tests that delay PHC PPS events by 400 ms beyond the ts2phc poll window and verify FREERUN and recovery to LOCKED. These delay-injection tests skip when the PHC does not expose `extts_delay_ms`.
+
+Tests that fully disable PHC external timestamp (PPS) events are not currently included: on netdevsim (and other simulated PHCs) nothing observes stopped pulses — ts2phc has no pulse-loss detection and the netdevsim DPLL is not wired to its PPS input — so FREERUN can never be observed. They will be reintroduced once the netdevsim mock couples extts-disable to the DPLL (and models inter-card PPS distribution for multi-card topologies).
+
 Run `make coverage-gate` to compare test coverage of your branch against the upstream main branch. The script auto-detects the upstream remote and its tracking branch. Integration tests and the standalone CRD validation tool are excluded from this unit-coverage comparison.
 
 ```sh

@@ -221,15 +221,24 @@ set -e
 run_ginkgo_suite() {
   local mode="$1"
   local suite_kind="$2"
+  local mode_timeout="${MODE_TIMEOUT:-60m}"
   local junit_base="${JUNIT_OUTPUT_FILE%.xml}"
   local ginkgo_args=(
-    --keep-going
     --timeout="${GINKGO_TIMEOUT:-4h}"
-    --flake-attempts="${FLAKE_ATTEMPTS:-2}"
+    --flake-attempts="${FLAKE_ATTEMPTS:-1}"
     --output-dir="${JUNIT_OUTPUT_DIR}"
     --junit-report="${junit_base}_${mode}_${suite_kind}.xml"
     -v
   )
+
+  # Keep going after a failure by default so each mode collects its full result
+  # set (serial and parallel). Set PTP_GINKGO_FAIL_FAST=1 to stop a mode at the
+  # first failure and skip its parallel suite.
+  if [[ "${PTP_GINKGO_FAIL_FAST:-0}" == "0" ]]; then
+    ginkgo_args+=(--keep-going)
+  else
+    ginkgo_args+=(--fail-fast)
+  fi
 
   if [[ -n "${GINKGO_FOCUS}" ]]; then
     ginkgo_args+=(--focus="${GINKGO_FOCUS}")
@@ -244,20 +253,20 @@ run_ginkgo_suite() {
   if [[ "${PTP_GINKGO_HEADLINE_REWRITE:-1}" != "0" ]] && [[ -f "${GINKGO_HEADLINE_REWRITE}" ]]; then
     case "${suite_kind}" in
       parallel)
-        PTP_TEST_MODE="${mode}" ginkgo -p "${ginkgo_args[@]}" "${SUITE}/parallel" 2>&1 | bash "${GINKGO_HEADLINE_REWRITE}"
+        PTP_TEST_MODE="${mode}" timeout "${mode_timeout}" ginkgo -p "${ginkgo_args[@]}" "${SUITE}/parallel" 2>&1 | bash "${GINKGO_HEADLINE_REWRITE}"
         ;;
       *)
-        PTP_TEST_MODE="${mode}" ginkgo "${ginkgo_args[@]}" "${SUITE}/serial" 2>&1 | bash "${GINKGO_HEADLINE_REWRITE}"
+        PTP_TEST_MODE="${mode}" timeout "${mode_timeout}" ginkgo "${ginkgo_args[@]}" "${SUITE}/serial" 2>&1 | bash "${GINKGO_HEADLINE_REWRITE}"
         ;;
     esac
     ginkgo_rc=${PIPESTATUS[0]}
   else
     case "${suite_kind}" in
       parallel)
-        PTP_TEST_MODE="${mode}" ginkgo -p "${ginkgo_args[@]}" "${SUITE}/parallel"
+        PTP_TEST_MODE="${mode}" timeout "${mode_timeout}" ginkgo -p "${ginkgo_args[@]}" "${SUITE}/parallel"
         ;;
       *)
-        PTP_TEST_MODE="${mode}" ginkgo "${ginkgo_args[@]}" "${SUITE}/serial"
+        PTP_TEST_MODE="${mode}" timeout "${mode_timeout}" ginkgo "${ginkgo_args[@]}" "${SUITE}/serial"
         ;;
     esac
     ginkgo_rc=$?
@@ -377,11 +386,19 @@ for mode in "${TEST_MODES[@]}"; do
     echo "Clearing GNSS_SIM_* env for mode ${mode} (T-GM only: tgm, tgmoc, tgmbc)"
     clear_gnss_sim_env
   fi
+  mode_exit=0
   if [[ "${RUN_KIND}" == "serial" || "${RUN_KIND}" == "both" ]]; then
-    run_ginkgo_suite "${mode}" "serial" || overall_exit=1
+    run_ginkgo_suite "${mode}" "serial" || mode_exit=1
   fi
   if [[ "${RUN_KIND}" == "parallel" || "${RUN_KIND}" == "both" ]]; then
-    run_ginkgo_suite "${mode}" "parallel" || overall_exit=1
+    if [[ "${PTP_GINKGO_FAIL_FAST:-0}" != "0" && "${mode_exit}" -ne 0 ]]; then
+      echo "Skipping ${mode} parallel suite after a serial failure (PTP_GINKGO_FAIL_FAST=${PTP_GINKGO_FAIL_FAST:-0})"
+    else
+      run_ginkgo_suite "${mode}" "parallel" || mode_exit=1
+    fi
+  fi
+  if [[ "${mode_exit}" -ne 0 ]]; then
+    overall_exit=1
   fi
 done
 

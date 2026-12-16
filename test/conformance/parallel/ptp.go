@@ -365,22 +365,37 @@ func testSyncState(soakTestConfig ptptestconfig.SoakTestConfig, fullConfig testc
 	tcEventChan, subscriberID := event.PubSub.Subscribe(string(ptpEvent.OsClockSyncStateChange), incomingEventsBuffer)
 	// unsubscribe event type when finished
 	defer event.PubSub.Unsubscribe(string(ptpEvent.OsClockSyncStateChange), subscriberID)
-	// creates and push an initial event indicating the initial state of the clock
-	// otherwise no events would be received as long as the clock is not changing states
+	// Seed the initial state and start the live monitor without a gap between
+	// the snapshot and the follow stream. The stream replays from the seed's
+	// timestamp and the scanner is gated so the seed is published before any
+	// newer live event; every transition after the seed still reaches the test.
 	var err error
+	var seed exports.StoredEvent
 	var i int
 	for i = 0; i < maxPushInitialEventAttempts; i++ {
-		err = event.PushInitialEvent(string(ptpEvent.OsClockSyncStateChange), 10*time.Second)
+		seed, err = event.LatestInitialEvent(string(ptpEvent.OsClockSyncStateChange), 10*time.Second)
 		if err == nil {
 			break
 		}
 	}
 	if i == maxPushInitialEventAttempts {
-		Fail(fmt.Sprintf("could not push initial event, err=%s", err))
+		Fail(fmt.Sprintf("could not read initial event, err=%s", err))
 	}
-	term, err := event.MonitorPodLogsRegex(context.Background())
-	if err != nil {
-		Fail(fmt.Sprintf("could not start listening to events, err=%s", err))
+	var term chan bool
+	if seedTime, ok := event.EventTime(seed); ok {
+		var start chan struct{}
+		term, start, err = event.MonitorPodLogsRegexSince(context.Background(), seedTime)
+		if err != nil {
+			Fail(fmt.Sprintf("could not start listening to events, err=%s", err))
+		}
+		event.PubSub.Publish(string(ptpEvent.OsClockSyncStateChange), seed)
+		close(start)
+	} else {
+		event.PubSub.Publish(string(ptpEvent.OsClockSyncStateChange), seed)
+		term, err = event.MonitorPodLogsRegex(context.Background())
+		if err != nil {
+			Fail(fmt.Sprintf("could not start listening to events, err=%s", err))
+		}
 	}
 	defer func() { term <- true }()
 	// counts number of times the clock state looses LOCKED state
