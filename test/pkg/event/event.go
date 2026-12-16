@@ -423,22 +423,32 @@ func WaitForConsumerReady(nodeNameFull string) error {
 
 	publisherReady := false
 	deadline := time.Now().Add(consumerReadyTimeout)
+	var lastErr error
+	var lastStdout, lastStderr string
 	for time.Now().Before(deadline) {
-		curlArgs := []string{"curl", "-s", "--max-time", "5"}
+		curlArgs := []string{"curl", "-s", "-S", "--max-time", "5"}
 		if Secured() {
-			// The health endpoint is exempt from auth but still requires
-			// HTTPS. Use the consumer's CA bundle for server verification.
-			curlArgs = append(curlArgs, "--cacert", consumerCACertPath)
+			// The health endpoint is exempt from bearer-token auth but
+			// the TLS layer still requires a valid client certificate
+			// when mTLS is enabled (enableMTLS: true in auth-config).
+			curlArgs = append(curlArgs,
+				"--cacert", consumerCACertPath,
+				"--cert", consumerClientCertPath,
+				"--key", consumerClientKeyPath,
+			)
 		}
 		curlArgs = append(curlArgs, publisherHealthURL)
-		buf, _, execErr := pods.ExecCommand(
+		buf, stderr, execErr := pods.ExecCommand(
 			testclient.Client,
 			false,
 			consumerPod,
 			ConsumerContainerName,
 			curlArgs,
 		)
-		if execErr == nil && strings.Contains(buf.String(), "OK") {
+		lastStdout = buf.String()
+		lastStderr = stderr.String()
+		lastErr = execErr
+		if execErr == nil && strings.Contains(lastStdout, "OK") {
 			logrus.Info("Publisher health endpoint is ready")
 			publisherReady = true
 			break
@@ -446,6 +456,7 @@ func WaitForConsumerReady(nodeNameFull string) error {
 		time.Sleep(2 * time.Second)
 	}
 	if !publisherReady {
+		logrus.Errorf("Publisher health probe last attempt: stdout=%q stderr=%q err=%v", lastStdout, lastStderr, lastErr)
 		return fmt.Errorf("publisher health endpoint %s did not return OK within %s", publisherHealthURL, consumerReadyTimeout)
 	}
 

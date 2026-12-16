@@ -426,27 +426,7 @@ func PublisherRejectsUnauthenticated(publisherPod *corev1.Pod, nodeNameFull stri
 
 	stdout, stderr, err := pods.ExecCommand(client.Client, false, publisherPod, pkg.PtpContainerName, command)
 	if err != nil {
-		combined := stderr.String() + " " + err.Error()
-		// A TLS handshake failure (curl exit 35/56) is the expected
-		// rejection when mTLS is enforced: the server aborts the
-		// connection because no client certificate was presented.
-		// Only treat TLS-related failures as the expected signal;
-		// DNS errors, connection refused, timeouts and exec
-		// authorization failures are real errors.
-		tlsIndicators := []string{
-			"alert", "handshake", "ssl", "tls",
-			"exit code 35", "exit code 56",
-			"exit status 35", "exit status 56",
-		}
-		isTLSFailure := false
-		lowerCombined := strings.ToLower(combined)
-		for _, indicator := range tlsIndicators {
-			if strings.Contains(lowerCombined, indicator) {
-				isTLSFailure = true
-				break
-			}
-		}
-		if isTLSFailure {
+		if IsCertificateRejection(stderr.String()) {
 			logrus.Infof("Unauthenticated curl TLS handshake rejected (expected for mTLS): %v (stderr: %s)", err, stderr.String())
 			return 0, nil
 		}
@@ -458,4 +438,33 @@ func PublisherRejectsUnauthenticated(publisherPod *corev1.Pod, nodeNameFull stri
 		return 0, fmt.Errorf("unexpected curl output %q: %w", stdout.String(), parseErr)
 	}
 	return code, nil
+}
+
+// IsCertificateRejection returns true when curl stderr from an in-pod
+// exec indicates that the TLS handshake was aborted because no client
+// certificate was presented (mTLS enforcement). It looks for
+// certificate-specific messages that curl emits when the server sends a
+// TLS alert (e.g. "alert certificate required", "alert handshake
+// failure", "bad certificate"). Generic exec-API errors (DNS,
+// connection refused, timeout, OCI exec auth) return false.
+func IsCertificateRejection(curlStderr string) bool {
+	lower := strings.ToLower(curlStderr)
+	// Certificate-specific TLS alert messages from curl's OpenSSL/GnuTLS
+	// error strings when the server requires a client cert and none is
+	// supplied.
+	certIndicators := []string{
+		"alert certificate required",
+		"alert handshake failure",
+		"bad certificate",
+		"certificate required",
+		"sslv3 alert",
+		"tlsv1 alert",
+		"tlsv1.3 alert",
+	}
+	for _, indicator := range certIndicators {
+		if strings.Contains(lower, indicator) {
+			return true
+		}
+	}
+	return false
 }

@@ -3482,6 +3482,9 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				By("Deploy consumer app for event API v2")
 				err := event.CreateConsumerApp(nodeName)
 				if err != nil {
+					if event.Secured() {
+						Fail(fmt.Sprintf("Consumer app setup failed (secured mode must not skip): %v", err))
+					}
 					Skip(fmt.Sprintf("Consumer app setup failed: %v", err))
 				}
 				// Wait for consumer to be fully ready
@@ -6629,10 +6632,16 @@ func setupOsClockSyncStateEvents(nodeName string) osClockEventContext {
 	}
 	logrus.Info("Deploy consumer app for OsClockSyncStateChange monitoring")
 	if createErr := event.CreateConsumerApp(nodeName); createErr != nil {
+		if event.Secured() {
+			Fail(fmt.Sprintf("PTP events not available (secured mode must not skip): %s", createErr))
+		}
 		logrus.Warnf("PTP events not available: %s; skipping OsClockSyncStateChange checks", createErr)
 		return ctx
 	}
 	if waitErr := event.WaitForConsumerReady(nodeName); waitErr != nil {
+		if event.Secured() {
+			Fail(fmt.Sprintf("Consumer app not ready (secured mode must not skip): %s", waitErr))
+		}
 		logrus.Warnf("Consumer app not ready: %s; skipping OsClockSyncStateChange checks", waitErr)
 		return ctx
 	}
