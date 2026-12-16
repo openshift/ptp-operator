@@ -949,6 +949,16 @@ func SetupPtpScenario(retries int) (TestConfig, error) {
 
 	if fullConfig.PtpModeDesired != Discovery {
 		ptphelper.RestartPTPDaemon()
+		// RestartPTPDaemon deletes and recreates the daemon pods, so the pod
+		// captured by the discovery above is stale. Re-discover (forceUpdate) so
+		// DiscoveredClockUnderTestPod points at the live pod, which matters for
+		// callers that act on the pod by name (exec, port-forward). forceUpdate
+		// re-reads the deployed PtpConfigs and pods; it does not re-run L2
+		// discovery.
+		fullConfig = GetFullDiscoveredConfig(pkg.PtpLinuxDaemonNamespace, true)
+		if fullConfig.Status != DiscoverySuccessStatus {
+			return fullConfig, fmt.Errorf("ptpconfigs were not properly discovered after daemon restart")
+		}
 	}
 
 	if fullConfig.DiscoveredClockUnderTestPod == nil {
