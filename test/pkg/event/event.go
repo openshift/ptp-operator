@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"regexp"
@@ -524,12 +525,44 @@ func dumpConsumerDiagnostics() {
 	}
 }
 
+// checkConsumerOAuthErrors scans the consumer container log for OAuth or
+// TokenReview permission errors that indicate the consumer SA is missing
+// the system:auth-delegator ClusterRoleBinding. These errors cause the
+// consumer callback middleware to reject every pushed event with 401.
+func checkConsumerOAuthErrors() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	tailLines := int64(200)
+	opts := corev1.PodLogOptions{Container: ConsumerContainerName, TailLines: &tailLines}
+	stream, err := testclient.Client.CoreV1().Pods(ConsumerNamespace).
+		GetLogs(ConsumerPodName, &opts).Stream(ctx)
+	if err != nil {
+		logrus.Warnf("OAuth error check: could not read consumer logs: %v", err)
+		return
+	}
+	defer stream.Close()
+	content, err := io.ReadAll(stream)
+	if err != nil {
+		logrus.Warnf("OAuth error check: could not read consumer log stream: %v", err)
+		return
+	}
+	log := string(content)
+	for _, marker := range []string{"OAuth token validation failed", "tokenreviews", "auth-delegator"} {
+		if strings.Contains(log, marker) {
+			logrus.Errorf("OAuth error check: consumer log contains %q — the consumer SA likely lacks the system:auth-delegator ClusterRoleBinding", marker)
+			return
+		}
+	}
+}
+
 // DumpPushEventDeliveryDiagnostics logs consumer and cloud-event-proxy container
 // logs plus the publisher subscription state to help diagnose why pushed events
-// did not reach the consumer after a cloud-event-proxy restart.
+// did not reach the consumer after a cloud-event-proxy restart. It also checks
+// for OAuth/TokenReview errors that indicate a missing auth-delegator binding.
 func DumpPushEventDeliveryDiagnostics(publisherPod *corev1.Pod) {
 	logrus.Errorf("=== Push event delivery diagnostics (consumer) ===")
 	dumpConsumerDiagnostics()
+	checkConsumerOAuthErrors()
 
 	if publisherPod == nil {
 		logrus.Errorf("Publisher diagnostics: publisherPod is nil, skipping")

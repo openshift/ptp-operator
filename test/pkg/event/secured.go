@@ -21,6 +21,7 @@ import (
 	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg/pods"
 	"github.com/sirupsen/logrus"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/pointer"
@@ -74,6 +75,14 @@ const (
 	publisherClientCAConfigMap = "ptp-event-publisher-client-ca"
 	publisherCABundleCM        = "ptp-event-publisher-ca-bundle"
 )
+
+// consumerAuthDelegatorCRB is the ClusterRoleBinding that grants the
+// consumer ServiceAccount permission to create TokenReviews via the
+// system:auth-delegator ClusterRole. Without this binding the consumer
+// callback middleware rejects every pushed event from the publisher
+// because it cannot validate the bearer token.
+// Mirrors event-consumer/manifests/auth/rbac.yaml.
+const consumerAuthDelegatorCRB = "consumer-sa-auth-delegator-test"
 
 // testPKI holds a self-signed CA for issuing test certificates.
 type testPKI struct {
@@ -498,6 +507,78 @@ func getPublisherCABundle() ([]byte, error) {
 	return nil, fmt.Errorf("ca-bundle.crt not found in %s ConfigMap", publisherCABundleCM)
 }
 
+// createConsumerAuthDelegator creates a ClusterRoleBinding that grants the
+// consumer ServiceAccount the system:auth-delegator role, allowing it to
+// create TokenReview requests. This mirrors the upstream RBAC at
+// event-consumer/manifests/auth/rbac.yaml:4-15.
+func createConsumerAuthDelegator() error {
+	ctx := context.TODO()
+	crb := &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   consumerAuthDelegatorCRB,
+			Labels: map[string]string{testOwnerLabel: testOwnerValue},
+		},
+		Subjects: []rbacv1.Subject{{
+			Kind:      "ServiceAccount",
+			Name:      ConsumerSaName,
+			Namespace: ConsumerNamespace,
+		}},
+		RoleRef: rbacv1.RoleRef{
+			APIGroup: "rbac.authorization.k8s.io",
+			Kind:     "ClusterRole",
+			Name:     "system:auth-delegator",
+		},
+	}
+	_, err := client.Client.RbacV1().ClusterRoleBindings().Create(ctx, crb, metav1.CreateOptions{})
+	if err == nil {
+		logrus.Infof("Created ClusterRoleBinding %s", consumerAuthDelegatorCRB)
+		return nil
+	}
+	if !kerrors.IsAlreadyExists(err) {
+		return err
+	}
+	// If a binding with this name already exists, only update it if
+	// it carries the test-owner label. Refuse to touch a binding
+	// that another component owns.
+	existing, getErr := client.Client.RbacV1().ClusterRoleBindings().Get(ctx, consumerAuthDelegatorCRB, metav1.GetOptions{})
+	if getErr != nil {
+		return fmt.Errorf("get existing ClusterRoleBinding %s: %w", consumerAuthDelegatorCRB, getErr)
+	}
+	if existing.Labels[testOwnerLabel] != testOwnerValue {
+		return fmt.Errorf("ClusterRoleBinding %s exists but is not test-owned (labels: %v); refusing to overwrite",
+			consumerAuthDelegatorCRB, existing.Labels)
+	}
+	existing.Subjects = crb.Subjects
+	existing.RoleRef = crb.RoleRef
+	if _, err := client.Client.RbacV1().ClusterRoleBindings().Update(ctx, existing, metav1.UpdateOptions{}); err != nil {
+		return fmt.Errorf("update existing ClusterRoleBinding %s: %w", consumerAuthDelegatorCRB, err)
+	}
+	logrus.Infof("Updated existing ClusterRoleBinding %s", consumerAuthDelegatorCRB)
+	return nil
+}
+
+// deleteConsumerAuthDelegator removes the test-owned auth-delegator
+// ClusterRoleBinding. It is a no-op if the binding does not exist or
+// does not carry the test-owner label.
+func deleteConsumerAuthDelegator() {
+	ctx := context.TODO()
+	existing, err := client.Client.RbacV1().ClusterRoleBindings().Get(ctx, consumerAuthDelegatorCRB, metav1.GetOptions{})
+	if kerrors.IsNotFound(err) {
+		return
+	}
+	if err != nil {
+		logrus.Warnf("failed to get ClusterRoleBinding %s for cleanup: %v", consumerAuthDelegatorCRB, err)
+		return
+	}
+	if existing.Labels[testOwnerLabel] != testOwnerValue {
+		logrus.Warnf("ClusterRoleBinding %s exists but is not test-owned; skipping delete", consumerAuthDelegatorCRB)
+		return
+	}
+	if err := client.Client.RbacV1().ClusterRoleBindings().Delete(ctx, consumerAuthDelegatorCRB, metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
+		logrus.Warnf("failed to delete ClusterRoleBinding %s: %v", consumerAuthDelegatorCRB, err)
+	}
+}
+
 // CleanupSecuredCerts removes the test-provisioned resources from the
 // publisher namespace. Consumer-namespace resources are cleaned up when
 // DeleteConsumerNamespace deletes the entire namespace.
@@ -505,6 +586,8 @@ func getPublisherCABundle() ([]byte, error) {
 // DeleteConsumerNamespace after it has deleted from the correct namespace.
 func CleanupSecuredCerts() {
 	ctx := context.TODO()
+	// Delete the cluster-scoped auth-delegator binding first.
+	deleteConsumerAuthDelegator()
 	// Delete the publisher client TLS Secret.
 	if err := client.Client.CoreV1().Secrets(ProducerNamespace).Delete(ctx, publisherClientCertsSecret, metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
 		logrus.Warnf("failed to delete Secret %s/%s: %v", ProducerNamespace, publisherClientCertsSecret, err)
@@ -620,6 +703,12 @@ func createSecuredConsumerApp(nodeNameFull string) error {
 
 	if err := CreateConsumerServiceAccount(); err != nil {
 		return err
+	}
+
+	// Grant the consumer SA permission to create TokenReviews so the
+	// callback auth middleware can validate the publisher's bearer token.
+	if err := createConsumerAuthDelegator(); err != nil {
+		return fmt.Errorf("create auth-delegator binding: %w", err)
 	}
 
 	// Provision TLS certificates and auth resources.
