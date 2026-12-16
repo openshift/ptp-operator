@@ -37,7 +37,8 @@ import (
 var ProducerNamespace = pkg.PtpNamespace
 
 const (
-	ConsumerNamespace             = "ptp-event-framework-test"
+	// ConsumerNamespacePlaintext is the consumer namespace for plaintext mode.
+	ConsumerNamespacePlaintext    = "ptp-event-framework-test"
 	ConsumerPodName               = "consumer"
 	ConsumerSidecarContainerName  = "sidecar"
 	ConsumerSaName                = "consumer-sa"
@@ -50,6 +51,12 @@ const (
 	ApiBaseV1                     = "127.0.0.1:9085/api/ocloudNotifications/v1/"
 	ApiBaseV2                     = "127.0.0.1:9043/api/ocloudNotifications/v2"
 )
+
+// ConsumerNamespace returns the namespace for the event consumer. In
+// secured mode it uses SecuredConsumerNamespace ("cloud-events") to
+// match the publisher's allowedCallbackHosts; in plaintext mode it
+// uses ConsumerNamespacePlaintext ("ptp-event-framework-test").
+var ConsumerNamespace = ConsumerNamespacePlaintext
 
 var (
 	PubSub *chanpubsub.Pubsub
@@ -331,10 +338,10 @@ func CreateConsumerApp(nodeNameFull string) (err error) {
 						RunAsUser:  rootUser,
 					},
 
+					// --api-addr and --api-version are marked "Obsolete" in the
+					// event-consumer binary (main.go:92-93) and are omitted.
 					Args: []string{"--local-api-addr=consumer-events-subscription-service." + ConsumerNamespace + ".svc.cluster.local:9043",
 						"--api-path=/api/ocloudNotifications/v2/",
-						"--api-addr=127.0.0.1:8089",
-						"--api-version=2.0",
 						"--http-event-publishers=ptp-event-publisher-service-NODE_NAME." + ProducerNamespace + ".svc.cluster.local:9043"},
 
 					Env: []corev1.EnvVar{{Name: "NODE_NAME", Value: nodeNameFull},
@@ -457,16 +464,64 @@ func WaitForConsumerReady(nodeNameFull string) error {
 	}
 	if !publisherReady {
 		logrus.Errorf("Publisher health probe last attempt: stdout=%q stderr=%q err=%v", lastStdout, lastStderr, lastErr)
+		dumpConsumerDiagnostics()
 		return fmt.Errorf("publisher health endpoint %s did not return OK within %s", publisherHealthURL, consumerReadyTimeout)
 	}
 
 	logrus.Info("Waiting for consumer app to finish initialization")
 	_, err = pods.GetPodLogsRegex(ConsumerNamespace, ConsumerPodName, ConsumerContainerName, ConsumerReadyLogString, true, consumerReadyTimeout)
 	if err != nil {
+		dumpConsumerDiagnostics()
 		return fmt.Errorf("consumer app did not become ready: %s", err)
 	}
 	logrus.Info("Consumer app is ready")
 	return nil
+}
+
+// dumpConsumerDiagnostics logs the consumer pod phase, container statuses
+// (state, last terminated reason/exit code, restart count) and the last 50
+// lines of the consumer container's logs (current and previous) so the
+// next CI run shows the crash cause without a re-run.
+func dumpConsumerDiagnostics() {
+	ctx := context.TODO()
+	pod, err := testclient.Client.CoreV1().Pods(ConsumerNamespace).Get(ctx, ConsumerPodName, metav1.GetOptions{})
+	if err != nil {
+		logrus.Errorf("Consumer diagnostics: could not get pod: %v", err)
+		return
+	}
+	logrus.Errorf("Consumer diagnostics: phase=%s", pod.Status.Phase)
+	for _, cs := range pod.Status.ContainerStatuses {
+		logrus.Errorf("Consumer diagnostics: container=%s ready=%v restarts=%d state=%+v",
+			cs.Name, cs.Ready, cs.RestartCount, cs.State)
+		if cs.LastTerminationState.Terminated != nil {
+			t := cs.LastTerminationState.Terminated
+			logrus.Errorf("Consumer diagnostics: container=%s lastTerminated: reason=%s exitCode=%d message=%s",
+				cs.Name, t.Reason, t.ExitCode, t.Message)
+		}
+	}
+	for _, previous := range []bool{false, true} {
+		label := "current"
+		if previous {
+			label = "previous"
+		}
+		tailLines := int64(50)
+		opts := corev1.PodLogOptions{Container: ConsumerContainerName, TailLines: &tailLines, Previous: previous}
+		stream, logErr := testclient.Client.CoreV1().Pods(ConsumerNamespace).GetLogs(ConsumerPodName, &opts).Stream(ctx)
+		if logErr != nil {
+			logrus.Errorf("Consumer diagnostics: could not get %s logs: %v", label, logErr)
+			continue
+		}
+		scanner := bufio.NewScanner(stream)
+		var lines []string
+		for scanner.Scan() {
+			lines = append(lines, scanner.Text())
+		}
+		stream.Close()
+		if len(lines) > 0 {
+			logrus.Errorf("Consumer diagnostics: %s logs (last %d lines):\n%s",
+				label, len(lines), strings.Join(lines, "\n"))
+		}
+	}
 }
 
 // WaitForCloudEventProxyReady waits for the cloud-event-proxy to recover
@@ -628,17 +683,29 @@ func CreateConsumerService() error {
 	return err
 }
 
-// delete consumer sidecar pod and associated service
+// DeleteConsumerNamespace removes the consumer namespace. In secured
+// mode, if the namespace existed before the test (e.g. cloud-events
+// created by another component), only the consumer pod and service are
+// deleted instead of the whole namespace.
 func DeleteConsumerNamespace() error {
 	if err := checkConsumerNamespace(); err != nil {
 		return err
 	}
-	// delete namespace if present
-	if namespaces.IsPresent(ConsumerNamespace, client.Client) {
-		err := namespaces.Delete(ConsumerNamespace, client.Client)
-		if err != nil {
-			return fmt.Errorf("could not delete namespace=%s, err=%s", ConsumerNamespace, err)
-		}
+	if !namespaces.IsPresent(ConsumerNamespace, client.Client) {
+		return nil
+	}
+	if Secured() && !securedNsCreatedByTest {
+		// Namespace was not created by the test — delete only test
+		// resources, not the namespace itself.
+		ctx := context.TODO()
+		_ = client.Client.CoreV1().Pods(ConsumerNamespace).Delete(ctx, ConsumerPodName, metav1.DeleteOptions{})
+		_ = client.Client.CoreV1().Services(ConsumerNamespace).Delete(ctx, ConsumerServiceName, metav1.DeleteOptions{})
+		_ = client.Client.CoreV1().ServiceAccounts(ConsumerNamespace).Delete(ctx, ConsumerSaName, metav1.DeleteOptions{})
+		return nil
+	}
+	err := namespaces.Delete(ConsumerNamespace, client.Client)
+	if err != nil {
+		return fmt.Errorf("could not delete namespace=%s, err=%s", ConsumerNamespace, err)
 	}
 	return nil
 }

@@ -348,6 +348,23 @@ if [[ "$RUN_PHASE" == "images" ]]; then
     run_ptp_tools_sequential_make_step_rows BUILD podman-build-and-save "${_ptp_tool_images[@]}"
     cd -
 
+    # Build the event-consumer image from redhat-cne/event-consumer source.
+    # The published quay.io/redhat-cne/cloud-event-consumer:latest is built
+    # by cloud-event-proxy's CI (examples/consumer.Dockerfile) and lacks
+    # --auth-config support. Building from the event-consumer repo ensures
+    # the binary matches the secured deployment manifests.
+    EVENT_CONSUMER_REF="${EVENT_CONSUMER_REF:-main}"
+    step "Building event-consumer image (ref: ${EVENT_CONSUMER_REF})"
+    _ec_dir="$(mktemp -d "${PTP_RUN_DIR}/event-consumer.XXXXXX")"
+    run_quiet_with_log_dump_on_failure "clone-event-consumer" \
+      git clone --depth 1 --branch "${EVENT_CONSUMER_REF}" \
+        https://github.com/redhat-cne/event-consumer "${_ec_dir}"
+    run_quiet_with_log_dump_on_failure "build-event-consumer" \
+      podman build -t "${IMG_PREFIX}:consumer" -f "${_ec_dir}/Dockerfile" "${_ec_dir}"
+    mkdir -p /tmp/ptp-images
+    run_quiet_with_log_dump_on_failure "save-event-consumer" \
+      podman save -o /tmp/ptp-images/consumer.tar "${IMG_PREFIX}:consumer"
+
     tar cf /tmp/ptp-images.tar -C /tmp/ptp-images .
     echo "Images saved to /tmp/ptp-images.tar ($(du -h /tmp/ptp-images.tar | cut -f1))"
 
@@ -403,6 +420,12 @@ if [[ "$RUN_PHASE" == "load" ]]; then
     for t in "${TAGS[@]}"; do
         podman load -i "${PTP_RUN_DIR}/ptp-images-load/$t.tar"
     done
+
+    # Load event-consumer image if present in the tarball.
+    if [[ -f "${PTP_RUN_DIR}/ptp-images-load/consumer.tar" ]]; then
+        podman load -i "${PTP_RUN_DIR}/ptp-images-load/consumer.tar"
+        TAGS+=("consumer")
+    fi
 
     OLD_PREFIX=$(podman images --format '{{.Repository}}:{{.Tag}}' | grep ":${TAGS[0]}$" | head -1 | sed "s/:${TAGS[0]}$//")
     if [[ "$OLD_PREFIX" != "$IMG_PREFIX" ]]; then
@@ -533,6 +556,9 @@ if [[ "$RUN_PHASE" == "all" || "$RUN_PHASE" == "deploy" ]]; then
 
     step "Listing openshift-ptp pods"
     run_ind kubectl get pods -n openshift-ptp -o wide
+
+    # Point tests at the event-consumer image built from source.
+    export CONSUMER_IMG="${IMG_PREFIX}:consumer"
 
     if [[ "$NO_TESTS" == true ]]; then
         step "Skipping Ginkgo suite (--no-tests): cluster deployed and ready"

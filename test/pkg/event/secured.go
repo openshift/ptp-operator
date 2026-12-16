@@ -54,6 +54,20 @@ const (
 	consumerAuthConfigCM      = "consumer-auth-config"
 )
 
+// SecuredConsumerNamespace is the namespace where the secured consumer
+// is deployed. It uses "cloud-events" to match the publisher's
+// allowedCallbackHosts in bindata/linuxptp/auth-config.yaml:65:
+//
+//	"allowedCallbackHosts": ["consumer-events-subscription-service.cloud-events.svc.cluster.local", ...]
+//
+// Plaintext mode uses ConsumerNamespace ("ptp-event-framework-test").
+const SecuredConsumerNamespace = "cloud-events"
+
+// securedNsCreatedByTest tracks whether createSecuredConsumerApp created
+// the cloud-events namespace (vs. it already existing). Cleanup deletes
+// the namespace only when the test created it.
+var securedNsCreatedByTest bool
+
 // Resources in the publisher namespace required for mTLS callbacks.
 const (
 	publisherClientCertsSecret = "ptp-event-publisher-client-tls"
@@ -273,8 +287,10 @@ func getPublisherCABundle() ([]byte, error) {
 
 // CleanupSecuredCerts removes the test-provisioned resources from the
 // publisher namespace. Consumer-namespace resources are cleaned up when
-// DeleteConsumerNamespace deletes the entire namespace.
+// DeleteConsumerNamespace deletes the entire namespace. Also resets
+// ConsumerNamespace to the plaintext default for subsequent tests.
 func CleanupSecuredCerts() {
+	defer func() { ConsumerNamespace = ConsumerNamespacePlaintext }()
 	ctx := context.TODO()
 	// Delete the publisher client TLS Secret.
 	if err := client.Client.CoreV1().Secrets(ProducerNamespace).Delete(ctx, publisherClientCertsSecret, metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
@@ -289,6 +305,9 @@ func CleanupSecuredCerts() {
 // createSecuredConsumerApp deploys the event consumer with TLS volumes,
 // auth config, and a projected ServiceAccount token for OAuth.
 func createSecuredConsumerApp(nodeNameFull string) error {
+	// Switch to the secured consumer namespace so that the callback URL
+	// matches the publisher's allowedCallbackHosts.
+	ConsumerNamespace = SecuredConsumerNamespace
 	rootUser := pointer.Int64(0)
 	tokenExpiry := int64(3600)
 
@@ -324,11 +343,11 @@ func createSecuredConsumerApp(nodeNameFull string) error {
 					Privileged: pointer.Bool(true),
 					RunAsUser:  rootUser,
 				},
+				// --api-addr and --api-version are marked "Obsolete" in the
+				// event-consumer binary (main.go:92-93) and are omitted.
 				Args: []string{
-					"--local-api-addr=consumer-events-subscription-service." + ConsumerNamespace + ".svc.cluster.local:9043",
+					"--local-api-addr=" + ConsumerServiceName + "." + ConsumerNamespace + ".svc.cluster.local:9043",
 					"--api-path=/api/ocloudNotifications/v2/",
-					"--api-addr=127.0.0.1:8089",
-					"--api-version=2.0",
 					"--http-event-publishers=ptp-event-publisher-service-NODE_NAME." + ProducerNamespace + ".svc.cluster.local:9043",
 					"--auth-config=" + consumerAuthConfigPath,
 				},
@@ -353,26 +372,26 @@ func createSecuredConsumerApp(nodeNameFull string) error {
 		return err
 	}
 
-	// Delete and recreate the consumer namespace for a clean start.
-	if namespaces.IsPresent(ConsumerNamespace, client.Client) {
-		if err := namespaces.Delete(ConsumerNamespace, client.Client); err != nil {
-			logrus.Warnf("could not delete namespace=%s, err=%s", ConsumerNamespace, err)
+	// If the namespace already exists (e.g. cloud-events created by another
+	// component), delete only the consumer pod and secrets — do not delete the
+	// namespace itself. Track whether we created it so cleanup knows.
+	nsExisted := namespaces.IsPresent(ConsumerNamespace, client.Client)
+	if nsExisted {
+		// Clean up stale consumer resources from a previous test run.
+		_ = client.Client.CoreV1().Pods(ConsumerNamespace).Delete(context.TODO(), ConsumerPodName, metav1.DeleteOptions{})
+		securedNsCreatedByTest = false
+	} else {
+		labels := map[string]string{
+			"security.openshift.io/scc.podSecurityLabelSync": "false",
+			"pod-security.kubernetes.io/audit":               "privileged",
+			"pod-security.kubernetes.io/enforce":             "privileged",
+			"pod-security.kubernetes.io/warn":                "privileged",
+			"openshift.io/cluster-monitoring":                "true",
 		}
-		if err := namespaces.WaitForDeletion(client.Client, ConsumerNamespace, sidecarNamespaceDeleteTimeout); err != nil {
-			return err
+		if err := namespaces.Create(ConsumerNamespace, client.Client, labels); err != nil {
+			return fmt.Errorf("could not create namespace=%s, err=%s", ConsumerNamespace, err)
 		}
-		logrus.Infof("namespace %s deleted", ConsumerNamespace)
-	}
-
-	labels := map[string]string{
-		"security.openshift.io/scc.podSecurityLabelSync": "false",
-		"pod-security.kubernetes.io/audit":               "privileged",
-		"pod-security.kubernetes.io/enforce":             "privileged",
-		"pod-security.kubernetes.io/warn":                "privileged",
-		"openshift.io/cluster-monitoring":                "true",
-	}
-	if err := namespaces.Create(ConsumerNamespace, client.Client, labels); err != nil {
-		return fmt.Errorf("could not create namespace=%s, err=%s", ConsumerNamespace, err)
+		securedNsCreatedByTest = true
 	}
 
 	if err := CreateConsumerServiceAccount(); err != nil {
@@ -419,10 +438,9 @@ func PublisherRejectsUnauthenticated(publisherPod *corev1.Pod, nodeNameFull stri
 	url := fmt.Sprintf("https://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043/api/ocloudNotifications/v2/subscriptions",
 		nodeName, ProducerNamespace)
 
-	// -k skips server cert verification (the daemon container does not
-	// have the CA bundle) and no client cert or bearer token is supplied.
-	command := []string{"curl", "-k", "-s", "--max-time", "10",
-		"-o", "/dev/null", "-w", "%{http_code}", url}
+	// -sS suppresses the progress meter but shows error messages so
+	// IsCertificateRejection can inspect the stderr text.
+	command := UnauthenticatedProbeCurlArgs(url)
 
 	stdout, stderr, err := pods.ExecCommand(client.Client, false, publisherPod, pkg.PtpContainerName, command)
 	if err != nil {
@@ -440,26 +458,27 @@ func PublisherRejectsUnauthenticated(publisherPod *corev1.Pod, nodeNameFull stri
 	return code, nil
 }
 
+// UnauthenticatedProbeCurlArgs returns the curl command for the
+// unauthenticated rejection probe: HTTPS with -k (skip server cert
+// verification), -sS (silent but show errors so stderr has the TLS
+// alert text), no client cert or bearer token.
+func UnauthenticatedProbeCurlArgs(url string) []string {
+	return []string{"curl", "-k", "-sS", "--max-time", "10",
+		"-o", "/dev/null", "-w", "%{http_code}", url}
+}
+
 // IsCertificateRejection returns true when curl stderr from an in-pod
-// exec indicates that the TLS handshake was aborted because no client
-// certificate was presented (mTLS enforcement). It looks for
-// certificate-specific messages that curl emits when the server sends a
-// TLS alert (e.g. "alert certificate required", "alert handshake
-// failure", "bad certificate"). Generic exec-API errors (DNS,
-// connection refused, timeout, OCI exec auth) return false.
+// exec indicates that the TLS handshake was aborted because the server
+// required a client certificate and none was presented. It matches only
+// certificate-specific alert text; generic TLS alerts ("handshake
+// failure" without certificate context), DNS errors, timeouts,
+// connection refused, and OCI exec errors return false.
 func IsCertificateRejection(curlStderr string) bool {
 	lower := strings.ToLower(curlStderr)
-	// Certificate-specific TLS alert messages from curl's OpenSSL/GnuTLS
-	// error strings when the server requires a client cert and none is
-	// supplied.
 	certIndicators := []string{
-		"alert certificate required",
-		"alert handshake failure",
-		"bad certificate",
 		"certificate required",
-		"sslv3 alert",
-		"tlsv1 alert",
-		"tlsv1.3 alert",
+		"bad certificate",
+		"peer did not return a certificate",
 	}
 	for _, indicator := range certIndicators {
 		if strings.Contains(lower, indicator) {
