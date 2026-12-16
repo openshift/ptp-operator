@@ -474,12 +474,39 @@ if [[ "$RUN_PHASE" == "all" || "$RUN_PHASE" == "deploy" ]]; then
     # When ENABLE_EVENT_AUTH=true, enable mTLS + TokenReview on the event
     # publisher and provision the TLS certificates required by Kind (no
     # Service CA). The operator reads this same env var at runtime.
+    #
+    # Ordering matters: after the operator restarts with the new env var,
+    # its reconciliation loop updates the DaemonSet template to include
+    # event-auth volumes and labels, creates the ptp-event-publisher-auth
+    # ConfigMap, and registers the admission webhook. The script must wait
+    # for this reconciliation to complete BEFORE the DaemonSet rollout
+    # check, otherwise kubectl rollout status passes against the stale
+    # (pre-event-auth) template, and the operator's later update triggers
+    # an un-waited second rollout that races with cert provisioning.
+    #
+    # Per-node TLS secrets are provisioned BEFORE the rollout so that
+    # pods with event-auth volumes can mount them on first creation,
+    # avoiding a separate restart.
     if [[ "${ENABLE_EVENT_AUTH:-false}" == "true" ]]; then
       step "Enabling secured event API (ENABLE_EVENT_AUTH=true)"
       run_quiet_with_log_dump_on_failure "set-enable-event-auth" \
         kubectl set env deployment/ptp-operator -n openshift-ptp ENABLE_EVENT_AUTH=true
       run_quiet_with_log_dump_on_failure "rollout-operator-secured" \
         kubectl rollout status deployment/ptp-operator -n openshift-ptp --timeout=120s
+
+      # Wait for the operator's reconciliation to update the DaemonSet
+      # with the event-auth pod label; until this appears the DaemonSet
+      # still carries the old template and rollout-status passes instantly.
+      step "Waiting for operator to reconcile DaemonSet with event auth"
+      run_quiet_with_log_dump_on_failure "wait-ds-event-auth-label" \
+        ./retry.sh 120 5 bash -c \
+          'kubectl get ds linuxptp-daemon -n openshift-ptp -o "jsonpath={.spec.template.metadata.labels.ptp\.openshift\.io/event-auth}" | grep -qF true'
+
+      # Provision per-node serving certificates and trust bundles before
+      # the rollout so pods can mount them on first creation.
+      step "Provisioning event auth certificates for Kind"
+      run_quiet_with_log_dump_on_failure "provision-event-certs" \
+        bash ./provision-event-certs.sh
     fi
 
     step "Waiting for linuxptp-daemon rollout"
@@ -492,25 +519,6 @@ if [[ "$RUN_PHASE" == "all" || "$RUN_PHASE" == "deploy" ]]; then
         ./retry.sh 180 5 kubectl rollout status ds linuxptp-daemon -n openshift-ptp --timeout=30s; then
       dump_rollout_diagnostics ds linuxptp-daemon openshift-ptp
       exit 1
-    fi
-
-    # For secured mode on Kind, provision publisher serving certificates
-    # and the trust bundle that cert-manager / Service CA would handle on
-    # OpenShift. This must run after the DaemonSet is up so the per-node
-    # Services exist.
-    if [[ "${ENABLE_EVENT_AUTH:-false}" == "true" ]]; then
-      step "Provisioning event auth certificates for Kind"
-      run_quiet_with_log_dump_on_failure "provision-event-certs" \
-        bash ./provision-event-certs.sh
-      # Restart daemon pods so they pick up the newly created cert Secrets.
-      step "Restarting linuxptp-daemon for event cert pickup"
-      run_quiet_with_log_dump_on_failure "rollout-restart-daemon" \
-        kubectl rollout restart ds linuxptp-daemon -n openshift-ptp
-      if ! run_quiet_with_log_dump_on_failure "retry-rollout-status-after-certs" \
-          ./retry.sh 180 5 kubectl rollout status ds linuxptp-daemon -n openshift-ptp --timeout=30s; then
-        dump_rollout_diagnostics ds linuxptp-daemon openshift-ptp
-        exit 1
-      fi
     fi
 
     step "Fixing Prometheus monitoring"

@@ -28,17 +28,38 @@ openssl ecparam -genkey -name prime256v1 -noout -out "${CA_DIR}/ca.key" 2>/dev/n
 openssl req -new -x509 -key "${CA_DIR}/ca.key" -out "${CA_DIR}/ca.crt" \
   -days 1 -subj "/O=ptp-operator-ci/CN=event-auth-ca" 2>/dev/null
 
-# Discover worker node short names from the DaemonSet pods.
+# Discover worker nodes that the DaemonSet targets. Query nodes using
+# the DaemonSet's nodeSelector labels so we create per-node secrets for
+# ALL target nodes, even when some pods have not started yet (e.g. the
+# operator just updated the DaemonSet template and the rollout has not
+# completed). Falls back to DaemonSet pods if the label query fails.
 NODE_NAMES=()
-while IFS= read -r node; do
-  [[ -z "$node" ]] && continue
-  short="${node%%.*}"
-  NODE_NAMES+=("$short")
-done < <(kubectl get pods -n "$NS" -l app=linuxptp-daemon \
-  -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' 2>/dev/null)
+
+_ds_selector=$(kubectl get ds linuxptp-daemon -n "$NS" \
+  -o go-template='{{range $k, $v := .spec.template.spec.nodeSelector}}{{$k}}={{$v}},{{end}}' 2>/dev/null \
+  | sed 's/,$//' || true)
+
+if [[ -n "$_ds_selector" ]]; then
+  while IFS= read -r node; do
+    [[ -z "$node" ]] && continue
+    short="${node%%.*}"
+    NODE_NAMES+=("$short")
+  done < <(kubectl get nodes -l "$_ds_selector" \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)
+fi
+
+# Fallback: discover from running DaemonSet pods.
+if [[ ${#NODE_NAMES[@]} -eq 0 ]]; then
+  while IFS= read -r node; do
+    [[ -z "$node" ]] && continue
+    short="${node%%.*}"
+    NODE_NAMES+=("$short")
+  done < <(kubectl get pods -n "$NS" -l app=linuxptp-daemon \
+    -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' 2>/dev/null)
+fi
 
 if [[ ${#NODE_NAMES[@]} -eq 0 ]]; then
-  echo "ERROR: no linuxptp-daemon pods found in ${NS}" >&2
+  echo "ERROR: no target nodes found for the linuxptp-daemon DaemonSet in ${NS}" >&2
   exit 1
 fi
 echo "Found ${#NODE_NAMES[@]} node(s): ${NODE_NAMES[*]}"
