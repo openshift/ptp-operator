@@ -24,6 +24,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/pointer"
 )
 
@@ -64,10 +65,13 @@ const (
 // Plaintext mode uses ConsumerNamespace ("ptp-event-framework-test").
 const SecuredConsumerNamespace = "cloud-events"
 
-// securedNsCreatedByTest tracks whether createSecuredConsumerApp created
-// the cloud-events namespace (vs. it already existing). Cleanup deletes
-// the namespace only when the test created it.
-var securedNsCreatedByTest bool
+// securedNsUID is the UID of the cloud-events namespace when the test
+// created it. A non-empty value means the test owns the namespace and
+// should delete it (with a UID precondition to avoid deleting a
+// namespace recreated by another component). An empty value means the
+// namespace pre-existed (shared) and only test-labelled resources should
+// be removed.
+var securedNsUID types.UID
 
 // Resources in the publisher namespace required for mTLS callbacks.
 const (
@@ -579,35 +583,240 @@ func deleteConsumerAuthDelegator() {
 	}
 }
 
-// CleanupSecuredCerts removes the test-provisioned resources from the
-// publisher namespace. Consumer-namespace resources are cleaned up when
-// DeleteConsumerNamespace deletes the entire namespace.
-// NOTE: does NOT reset ConsumerNamespace — that is done by
-// DeleteConsumerNamespace after it has deleted from the correct namespace.
-func CleanupSecuredCerts() {
+// DeploySecuredConsumer performs the full secured consumer setup:
+// namespace, ServiceAccount, auth-delegator CRB, TLS certs, Service,
+// and consumer pod. It saves any pre-existing publisher inputs before
+// overwriting them. The returned cleanup function tears down in the
+// correct order (consumer → CRB → publisher inputs → namespace) and
+// restores pre-existing publisher inputs. On partial setup failure the
+// cleanup is called automatically and a no-op cleanup is returned.
+//
+// Assumes the test runner has cluster-admin privileges (standard for
+// Kind and OpenShift CI).
+func DeploySecuredConsumer(nodeNameFull string) (cleanup func(), err error) {
+	ConsumerNamespace = SecuredConsumerNamespace
+
 	ctx := context.TODO()
-	// Delete the cluster-scoped auth-delegator binding first.
-	deleteConsumerAuthDelegator()
-	// Delete the publisher client TLS Secret.
-	if err := client.Client.CoreV1().Secrets(ProducerNamespace).Delete(ctx, publisherClientCertsSecret, metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
-		logrus.Warnf("failed to delete Secret %s/%s: %v", ProducerNamespace, publisherClientCertsSecret, err)
+
+	// --- Save publisher inputs before any mutation ---
+	var origPubSecret *corev1.Secret
+	var origPubCACM *corev1.ConfigMap
+	if s, getErr := client.Client.CoreV1().Secrets(ProducerNamespace).Get(ctx, publisherClientCertsSecret, metav1.GetOptions{}); getErr == nil {
+		origPubSecret = s.DeepCopy()
 	}
-	// Delete the publisher client CA ConfigMap.
-	if err := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Delete(ctx, publisherClientCAConfigMap, metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
-		logrus.Warnf("failed to delete ConfigMap %s/%s: %v", ProducerNamespace, publisherClientCAConfigMap, err)
+	if cm, getErr := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Get(ctx, publisherClientCAConfigMap, metav1.GetOptions{}); getErr == nil {
+		origPubCACM = cm.DeepCopy()
+	}
+
+	// Build the cleanup function that captures saved state via closure.
+	// It is safe to call after a partial setup (idempotent helpers).
+	cleanup = buildSecuredCleanup(origPubSecret, origPubCACM)
+
+	// --- Setup steps (each failure triggers partial rollback) ---
+
+	if err := checkConsumerNamespace(); err != nil {
+		cleanup()
+		return nopCleanup, err
+	}
+
+	// Handle Terminating namespace from a previous run.
+	ns, nsErr := client.Client.CoreV1().Namespaces().Get(ctx, ConsumerNamespace, metav1.GetOptions{})
+	if nsErr == nil && ns.Status.Phase == corev1.NamespaceTerminating {
+		logrus.Infof("Namespace %s is Terminating; waiting for deletion", ConsumerNamespace)
+		if err := namespaces.WaitForDeletion(client.Client, ConsumerNamespace, sidecarNamespaceDeleteTimeout); err != nil {
+			cleanup()
+			return nopCleanup, fmt.Errorf("namespace %s still terminating: %w", ConsumerNamespace, err)
+		}
+		nsErr = kerrors.NewNotFound(corev1.Resource("namespaces"), ConsumerNamespace)
+	}
+
+	if nsErr == nil {
+		// Namespace exists (shared). Clean previous test resources;
+		// wait for fixed-name pods to terminate before recreating.
+		if errs := deleteTestOwnedResources(ConsumerNamespace); len(errs) > 0 {
+			logrus.Warnf("deleteTestOwnedResources(%s): %v", ConsumerNamespace, errs)
+		}
+		waitForPodGone(ConsumerNamespace, ConsumerPodName, 60*time.Second)
+		waitForPodGone(ConsumerNamespace, "trust-probe", 30*time.Second)
+		securedNsUID = "" // shared, not owned
+	} else if kerrors.IsNotFound(nsErr) {
+		labels := map[string]string{
+			"security.openshift.io/scc.podSecurityLabelSync": "false",
+			"pod-security.kubernetes.io/audit":               "privileged",
+			"pod-security.kubernetes.io/enforce":             "privileged",
+			"pod-security.kubernetes.io/warn":                "privileged",
+			"openshift.io/cluster-monitoring":                "true",
+		}
+		if err := namespaces.Create(ConsumerNamespace, client.Client, labels); err != nil {
+			if kerrors.IsAlreadyExists(err) {
+				securedNsUID = "" // raced with another creator
+			} else {
+				cleanup()
+				return nopCleanup, fmt.Errorf("could not create namespace=%s: %w", ConsumerNamespace, err)
+			}
+		} else {
+			// Record UID only on successful create.
+			created, getErr := client.Client.CoreV1().Namespaces().Get(ctx, ConsumerNamespace, metav1.GetOptions{})
+			if getErr == nil {
+				securedNsUID = created.UID
+			}
+		}
+	} else {
+		cleanup()
+		return nopCleanup, fmt.Errorf("get namespace %s: %w", ConsumerNamespace, nsErr)
+	}
+
+	if err := CreateConsumerServiceAccount(); err != nil {
+		cleanup()
+		return nopCleanup, err
+	}
+
+	if err := createConsumerAuthDelegator(); err != nil {
+		cleanup()
+		return nopCleanup, fmt.Errorf("create auth-delegator binding: %w", err)
+	}
+
+	if err := ProvisionSecuredCerts(nodeNameFull); err != nil {
+		cleanup()
+		return nopCleanup, fmt.Errorf("provision secured certs: %w", err)
+	}
+
+	if err := CreateConsumerService(); err != nil {
+		cleanup()
+		return nopCleanup, err
+	}
+
+	aPod := buildSecuredConsumerPod(nodeNameFull)
+	podInstance, err := client.Client.Pods(ConsumerNamespace).Create(ctx, &aPod, metav1.CreateOptions{})
+	if err != nil {
+		cleanup()
+		return nopCleanup, err
+	}
+
+	if err := pods.WaitForCondition(client.Client, podInstance, corev1.ContainersReady, corev1.ConditionTrue, 5*time.Minute); err != nil {
+		cleanup()
+		return nopCleanup, err
+	}
+
+	logrus.Info("Secured PTP event consumer pod is up and running")
+	return cleanup, nil
+}
+
+// nopCleanup is returned after a partial rollback so the caller does not
+// double-clean.
+func nopCleanup() {}
+
+// buildSecuredCleanup builds a cleanup function that tears down secured
+// consumer resources and restores any pre-existing publisher inputs.
+func buildSecuredCleanup(origPubSecret *corev1.Secret, origPubCACM *corev1.ConfigMap) func() {
+	return func() {
+		ctx := context.TODO()
+
+		// 1. Consumer pod, service, SA (namespace-scoped, labelled).
+		if errs := deleteTestOwnedResources(ConsumerNamespace); len(errs) > 0 {
+			logrus.Warnf("secured cleanup: deleteTestOwnedResources: %v", errs)
+		}
+
+		// 2. CRB (cluster-scoped).
+		deleteConsumerAuthDelegator()
+
+		// 3. Publisher inputs: restore if pre-existing, delete if test-created.
+		restoreOrDeletePublisherInput(ctx, origPubSecret, origPubCACM)
+
+		// 4. Namespace: delete if test-created (UID precondition), leave if shared.
+		deleteSecuredNamespace()
 	}
 }
 
-// createSecuredConsumerApp deploys the event consumer with TLS volumes,
-// auth config, and a projected ServiceAccount token for OAuth.
-func createSecuredConsumerApp(nodeNameFull string) error {
-	// Switch to the secured consumer namespace so that the callback URL
-	// matches the publisher's allowedCallbackHosts.
-	ConsumerNamespace = SecuredConsumerNamespace
+// restoreOrDeletePublisherInput restores pre-existing publisher inputs or
+// deletes them if the test created them.
+func restoreOrDeletePublisherInput(ctx context.Context, origSecret *corev1.Secret, origCM *corev1.ConfigMap) {
+	if origSecret != nil {
+		existing, err := client.Client.CoreV1().Secrets(ProducerNamespace).Get(ctx, publisherClientCertsSecret, metav1.GetOptions{})
+		if err == nil {
+			existing.Data = origSecret.Data
+			if _, err := client.Client.CoreV1().Secrets(ProducerNamespace).Update(ctx, existing, metav1.UpdateOptions{}); err != nil {
+				logrus.Warnf("failed to restore publisher client Secret: %v", err)
+			} else {
+				logrus.Info("Restored pre-existing publisher client Secret")
+			}
+		}
+	} else {
+		if err := client.Client.CoreV1().Secrets(ProducerNamespace).Delete(ctx, publisherClientCertsSecret, metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
+			logrus.Warnf("failed to delete publisher client Secret: %v", err)
+		}
+	}
+
+	if origCM != nil {
+		existing, err := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Get(ctx, publisherClientCAConfigMap, metav1.GetOptions{})
+		if err == nil {
+			existing.Data = origCM.Data
+			if _, err := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Update(ctx, existing, metav1.UpdateOptions{}); err != nil {
+				logrus.Warnf("failed to restore publisher client CA ConfigMap: %v", err)
+			} else {
+				logrus.Info("Restored pre-existing publisher client CA ConfigMap")
+			}
+		}
+	} else {
+		if err := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Delete(ctx, publisherClientCAConfigMap, metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
+			logrus.Warnf("failed to delete publisher client CA ConfigMap: %v", err)
+		}
+	}
+}
+
+// deleteSecuredNamespace deletes the namespace if the test created it
+// (UID precondition) or removes test-labelled resources if the namespace
+// is shared. Resets ConsumerNamespace and securedNsUID.
+func deleteSecuredNamespace() {
+	defer func() {
+		ConsumerNamespace = ConsumerNamespacePlaintext
+		securedNsUID = ""
+	}()
+
+	if !namespaces.IsPresent(ConsumerNamespace, client.Client) {
+		return
+	}
+
+	if securedNsUID != "" {
+		// Test-created namespace: delete with UID precondition.
+		uid := securedNsUID
+		err := client.Client.CoreV1().Namespaces().Delete(context.TODO(),
+			ConsumerNamespace, metav1.DeleteOptions{
+				Preconditions: &metav1.Preconditions{UID: &uid},
+			})
+		if err != nil && !kerrors.IsNotFound(err) {
+			logrus.Warnf("failed to delete test-created namespace %s: %v", ConsumerNamespace, err)
+		}
+		if err == nil {
+			_ = namespaces.WaitForDeletion(client.Client, ConsumerNamespace, sidecarNamespaceDeleteTimeout)
+		}
+	} else {
+		// Shared namespace: remove only test-labelled resources.
+		if errs := deleteTestOwnedResources(ConsumerNamespace); len(errs) > 0 {
+			logrus.Warnf("secured ns cleanup: %v", errs)
+		}
+	}
+}
+
+// waitForPodGone waits for a pod to disappear, used before recreating
+// fixed-name resources.
+func waitForPodGone(ns, name string, timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		_, err := client.Client.CoreV1().Pods(ns).Get(context.TODO(), name, metav1.GetOptions{})
+		if kerrors.IsNotFound(err) {
+			return
+		}
+		time.Sleep(2 * time.Second)
+	}
+	logrus.Warnf("pod %s/%s still exists after %s", ns, name, timeout)
+}
+
+// buildSecuredConsumerPod returns the pod spec for the secured consumer.
+func buildSecuredConsumerPod(nodeNameFull string) corev1.Pod {
 	rootUser := pointer.Int64(0)
 	tokenExpiry := int64(3600)
-
-	aPod := corev1.Pod{
+	return corev1.Pod{
 		TypeMeta: metav1.TypeMeta{Kind: "Pod", APIVersion: "v1"},
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      ConsumerPodName,
@@ -639,8 +848,6 @@ func createSecuredConsumerApp(nodeNameFull string) error {
 					Privileged: pointer.Bool(true),
 					RunAsUser:  rootUser,
 				},
-				// --api-addr and --api-version are marked "Obsolete" in the
-				// event-consumer binary (main.go:92-93) and are omitted.
 				Args: []string{
 					"--local-api-addr=" + ConsumerServiceName + "." + ConsumerNamespace + ".svc.cluster.local:9043",
 					"--api-path=/api/ocloudNotifications/v2/",
@@ -663,74 +870,6 @@ func createSecuredConsumerApp(nodeNameFull string) error {
 			}},
 		},
 	}
-
-	if err := checkConsumerNamespace(); err != nil {
-		return err
-	}
-
-	// If a previous cleanup left the namespace in Terminating state,
-	// wait for it to disappear before proceeding.
-	if namespaces.IsPresent(ConsumerNamespace, client.Client) {
-		ns, nsErr := client.Client.CoreV1().Namespaces().Get(context.TODO(), ConsumerNamespace, metav1.GetOptions{})
-		if nsErr == nil && ns.Status.Phase == corev1.NamespaceTerminating {
-			logrus.Infof("Namespace %s is Terminating; waiting for deletion", ConsumerNamespace)
-			if err := namespaces.WaitForDeletion(client.Client, ConsumerNamespace, sidecarNamespaceDeleteTimeout); err != nil {
-				return fmt.Errorf("namespace %s still terminating: %w", ConsumerNamespace, err)
-			}
-		}
-	}
-
-	// If the namespace already exists (e.g. cloud-events created by another
-	// component), delete only test-labelled resources — do not delete the
-	// namespace itself. Track whether we created it so cleanup knows.
-	nsExisted := namespaces.IsPresent(ConsumerNamespace, client.Client)
-	if nsExisted {
-		deleteTestOwnedResources(ConsumerNamespace)
-		securedNsCreatedByTest = false
-	} else {
-		labels := map[string]string{
-			"security.openshift.io/scc.podSecurityLabelSync": "false",
-			"pod-security.kubernetes.io/audit":               "privileged",
-			"pod-security.kubernetes.io/enforce":             "privileged",
-			"pod-security.kubernetes.io/warn":                "privileged",
-			"openshift.io/cluster-monitoring":                "true",
-		}
-		if err := namespaces.Create(ConsumerNamespace, client.Client, labels); err != nil {
-			return fmt.Errorf("could not create namespace=%s, err=%s", ConsumerNamespace, err)
-		}
-		securedNsCreatedByTest = true
-	}
-
-	if err := CreateConsumerServiceAccount(); err != nil {
-		return err
-	}
-
-	// Grant the consumer SA permission to create TokenReviews so the
-	// callback auth middleware can validate the publisher's bearer token.
-	if err := createConsumerAuthDelegator(); err != nil {
-		return fmt.Errorf("create auth-delegator binding: %w", err)
-	}
-
-	// Provision TLS certificates and auth resources.
-	if err := ProvisionSecuredCerts(nodeNameFull); err != nil {
-		return fmt.Errorf("provision secured certs: %w", err)
-	}
-
-	if err := CreateConsumerService(); err != nil {
-		return err
-	}
-
-	podInstance, err := client.Client.Pods(ConsumerNamespace).Create(context.TODO(), &aPod, metav1.CreateOptions{})
-	if err != nil {
-		return err
-	}
-
-	if err := pods.WaitForCondition(client.Client, podInstance, corev1.ContainersReady, corev1.ConditionTrue, 5*time.Minute); err != nil {
-		return err
-	}
-
-	logrus.Info("Secured PTP event consumer pod is up and running")
-	return nil
 }
 
 // PublisherRejectsUnauthenticated verifies that the secured publisher

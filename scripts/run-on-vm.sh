@@ -402,6 +402,22 @@ if [[ "$RUN_PHASE" == "all" ]]; then
     run_ptp_tools_parallel_make_step_rows PUSH podman-push push "${_ptp_tool_images[@]}"
     cd -
 
+    # Build and push the event-consumer image (same as the images phase).
+    # A user-supplied CONSUMER_IMG skips this — the test will use whatever
+    # image the user specified.
+    if [[ -z "${CONSUMER_IMG:-}" ]]; then
+      EVENT_CONSUMER_REF="${EVENT_CONSUMER_REF:-main}"
+      step "Building event-consumer image (ref: ${EVENT_CONSUMER_REF})"
+      _ec_dir="$(mktemp -d "${PTP_RUN_DIR}/event-consumer.XXXXXX")"
+      run_quiet_with_log_dump_on_failure "clone-event-consumer" \
+        git clone --depth 1 --branch "${EVENT_CONSUMER_REF}" \
+          https://github.com/redhat-cne/event-consumer "${_ec_dir}"
+      run_quiet_with_log_dump_on_failure "build-event-consumer" \
+        podman build -t "${IMG_PREFIX}:consumer" -f "${_ec_dir}/Dockerfile" "${_ec_dir}"
+      run_quiet_with_log_dump_on_failure "push-event-consumer" \
+        podman push --tls-verify=false "${IMG_PREFIX}:consumer"
+    fi
+
 fi
 
 # ── Load phase (--load) ─────────────────────────────────────────────
@@ -558,7 +574,8 @@ if [[ "$RUN_PHASE" == "all" || "$RUN_PHASE" == "deploy" ]]; then
     run_ind kubectl get pods -n openshift-ptp -o wide
 
     # Point tests at the event-consumer image built from source.
-    export CONSUMER_IMG="${IMG_PREFIX}:consumer"
+    # A user-supplied CONSUMER_IMG takes precedence.
+    export CONSUMER_IMG="${CONSUMER_IMG:-${IMG_PREFIX}:consumer}"
 
     if [[ "$NO_TESTS" == true ]]; then
         step "Skipping Ginkgo suite (--no-tests): cluster deployed and ready"

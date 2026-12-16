@@ -30,6 +30,7 @@ import (
 	"github.com/sirupsen/logrus"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/pointer"
@@ -300,14 +301,11 @@ func CreateConsumerAppWithSidecar(nodeNameFull string) (err error) {
 	return err
 }
 
-// CreateConsumerApp deploys the standalone CEPv2 event consumer. When
-// ENABLE_EVENT_AUTH=true the consumer is deployed with mTLS volumes,
-// auth config, and a projected ServiceAccount token so it communicates
-// with the publisher over HTTPS.
+// CreateConsumerApp deploys the standalone CEPv2 event consumer in
+// plaintext mode. For secured mode, use DeployConsumer instead, which
+// returns a cleanup function that handles publisher input save/restore,
+// CRB removal, and namespace ownership.
 func CreateConsumerApp(nodeNameFull string) (err error) {
-	if Secured() {
-		return createSecuredConsumerApp(nodeNameFull)
-	}
 	rootUser := pointer.Int64(0)
 	aPod := corev1.Pod{
 		TypeMeta: v1.TypeMeta{
@@ -409,6 +407,24 @@ func CreateConsumerApp(nodeNameFull string) (err error) {
 	return nil
 }
 
+// DeployConsumer creates the event consumer and returns a cleanup
+// function. In secured mode it uses DeploySecuredConsumer which
+// provisions TLS/OAuth resources, saves pre-existing publisher inputs,
+// and returns a cleanup that restores them. In plaintext mode it calls
+// CreateConsumerApp and the cleanup deletes the consumer namespace.
+func DeployConsumer(nodeNameFull string) (cleanup func(), err error) {
+	nop := func() {}
+	if Secured() {
+		return DeploySecuredConsumer(nodeNameFull)
+	}
+	if err := CreateConsumerApp(nodeNameFull); err != nil {
+		return nop, err
+	}
+	return func() {
+		_ = DeleteConsumerNamespace()
+	}, nil
+}
+
 // WaitForConsumerReady polls the publisher's health endpoint from within the
 // consumer pod until it responds OK, then waits for the consumer app to log
 // "waiting for events" confirming it has finished initialization.
@@ -484,7 +500,8 @@ func WaitForConsumerReady(nodeNameFull string) error {
 // lines of the consumer container's logs (current and previous) so the
 // next CI run shows the crash cause without a re-run.
 func dumpConsumerDiagnostics() {
-	ctx := context.TODO()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	pod, err := testclient.Client.CoreV1().Pods(ConsumerNamespace).Get(ctx, ConsumerPodName, metav1.GetOptions{})
 	if err != nil {
 		logrus.Errorf("Consumer diagnostics: could not get pod: %v", err)
@@ -546,28 +563,29 @@ func FindOAuthError(logContent string) string {
 	return ""
 }
 
-// CheckConsumerOAuthErrors reads the consumer container log and returns
-// an error if it contains OAuth/TokenReview permission failures. Use it
-// as an assertion: Expect(event.CheckConsumerOAuthErrors()).To(Succeed()).
+// CheckConsumerOAuthErrors reads the full consumer container log and
+// returns an error if it contains OAuth/TokenReview permission failures
+// or if the log stream itself fails (so the caller knows the check was
+// inconclusive). In plaintext mode it is a no-op.
+// Use as an assertion: Expect(event.CheckConsumerOAuthErrors()).To(Succeed()).
 func CheckConsumerOAuthErrors() error {
 	if !Secured() {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	tailLines := int64(200)
-	opts := corev1.PodLogOptions{Container: ConsumerContainerName, TailLines: &tailLines}
+	// Read the full log — no TailLines — so early OAuth failures are not
+	// missed when the consumer has written many lines since startup.
+	opts := corev1.PodLogOptions{Container: ConsumerContainerName}
 	stream, err := testclient.Client.CoreV1().Pods(ConsumerNamespace).
 		GetLogs(ConsumerPodName, &opts).Stream(ctx)
 	if err != nil {
-		logrus.Warnf("OAuth error check: could not read consumer logs: %v", err)
-		return nil // cannot read logs — do not block the test
+		return fmt.Errorf("OAuth error check: could not open consumer log stream: %w", err)
 	}
 	defer stream.Close()
 	content, err := io.ReadAll(stream)
 	if err != nil {
-		logrus.Warnf("OAuth error check: could not read consumer log stream: %v", err)
-		return nil
+		return fmt.Errorf("OAuth error check: could not read consumer log stream: %w", err)
 	}
 	if marker := FindOAuthError(string(content)); marker != "" {
 		return fmt.Errorf("consumer log contains %q — the consumer SA likely lacks the system:auth-delegator ClusterRoleBinding", marker)
@@ -591,7 +609,8 @@ func DumpPushEventDeliveryDiagnostics(publisherPod *corev1.Pod) {
 		return
 	}
 
-	ctx := context.TODO()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
 	// Cloud-event-proxy container logs (current and previous).
 	for _, previous := range []bool{false, true} {
@@ -778,8 +797,13 @@ func CreateConsumerServiceAccount() error {
 
 func CreateConsumerService() error {
 	labels := map[string]string{"name": ConsumerServiceName}
+	selector := map[string]string{"app.kubernetes.io/name": "consumer"}
 	if Secured() {
 		labels[testOwnerLabel] = testOwnerValue
+		// In secured mode (shared namespace), include the test-owner
+		// label in the selector so the Service only targets the test
+		// consumer pod, not an unrelated pod with the same app label.
+		selector[testOwnerLabel] = testOwnerValue
 	}
 	aService := corev1.Service{
 		TypeMeta: v1.TypeMeta{
@@ -793,7 +817,7 @@ func CreateConsumerService() error {
 		},
 		Spec: corev1.ServiceSpec{
 			Ports:    []corev1.ServicePort{{Name: "sub-port", Port: 9043}},
-			Selector: map[string]string{"app.kubernetes.io/name": "consumer"},
+			Selector: selector,
 			Type:     corev1.ServiceTypeClusterIP,
 		},
 	}
@@ -803,17 +827,14 @@ func CreateConsumerService() error {
 }
 
 // DeleteConsumerNamespace removes the consumer namespace. In secured
-// mode, if the namespace existed before the test (e.g. cloud-events
-// created by another component), only test-labelled resources are
-// deleted instead of the whole namespace. After cleanup, the namespace
-// is reset to the plaintext default for subsequent tests.
+// mode, if the namespace was not created by the test (securedNsUID is
+// empty), only test-labelled resources are deleted. If the test owns
+// the namespace, it is deleted with a UID precondition. After cleanup
+// the namespace is reset to the plaintext default.
 func DeleteConsumerNamespace() error {
-	// Reset the namespace and created-by-test flag after cleanup so
-	// subsequent tests target the plaintext namespace regardless of
-	// whether this cleanup succeeded or failed.
 	defer func() {
 		ConsumerNamespace = ConsumerNamespacePlaintext
-		securedNsCreatedByTest = false
+		securedNsUID = ""
 	}()
 
 	if err := checkConsumerNamespace(); err != nil {
@@ -822,19 +843,17 @@ func DeleteConsumerNamespace() error {
 	if !namespaces.IsPresent(ConsumerNamespace, client.Client) {
 		return nil
 	}
-	if Secured() && !securedNsCreatedByTest {
-		// Namespace was not created by the test — delete only
-		// test-labelled resources, not the namespace itself.
-		deleteTestOwnedResources(ConsumerNamespace)
+	if Secured() && securedNsUID == "" {
+		// Shared namespace: remove only test-labelled resources.
+		if errs := deleteTestOwnedResources(ConsumerNamespace); len(errs) > 0 {
+			return fmt.Errorf("cleanup test-owned resources: %v", errs)
+		}
 		return nil
 	}
 	err := namespaces.Delete(ConsumerNamespace, client.Client)
 	if err != nil {
-		return fmt.Errorf("could not delete namespace=%s, err=%s", ConsumerNamespace, err)
+		return fmt.Errorf("could not delete namespace=%s: %w", ConsumerNamespace, err)
 	}
-	// Wait for the namespace to fully disappear so the next test does
-	// not hit "unable to create new content in namespace ... because it
-	// is being terminated".
 	if waitErr := namespaces.WaitForDeletion(client.Client, ConsumerNamespace, sidecarNamespaceDeleteTimeout); waitErr != nil {
 		logrus.Warnf("namespace %s still terminating after %s: %v", ConsumerNamespace, sidecarNamespaceDeleteTimeout, waitErr)
 	}
@@ -849,38 +868,56 @@ const testOwnerValue = "conformance"
 
 // deleteTestOwnedResources removes pods, services, service accounts,
 // secrets and configmaps carrying the testOwnerLabel in the given
-// namespace. Resources without the label are left untouched.
-func deleteTestOwnedResources(ns string) {
+// namespace. Returns aggregated list/delete errors (NotFound ignored).
+func deleteTestOwnedResources(ns string) []error {
 	ctx := context.TODO()
 	sel := testOwnerLabel + "=" + testOwnerValue
 	opts := metav1.ListOptions{LabelSelector: sel}
 	delOpts := metav1.DeleteOptions{}
+	var errs []error
 
-	if pods, err := client.Client.CoreV1().Pods(ns).List(ctx, opts); err == nil {
+	collect := func(err error) {
+		if err != nil && !kerrors.IsNotFound(err) {
+			errs = append(errs, err)
+		}
+	}
+
+	if pods, err := client.Client.CoreV1().Pods(ns).List(ctx, opts); err != nil {
+		collect(err)
+	} else {
 		for i := range pods.Items {
-			_ = client.Client.CoreV1().Pods(ns).Delete(ctx, pods.Items[i].Name, delOpts)
+			collect(client.Client.CoreV1().Pods(ns).Delete(ctx, pods.Items[i].Name, delOpts))
 		}
 	}
-	if svcs, err := client.Client.CoreV1().Services(ns).List(ctx, opts); err == nil {
+	if svcs, err := client.Client.CoreV1().Services(ns).List(ctx, opts); err != nil {
+		collect(err)
+	} else {
 		for i := range svcs.Items {
-			_ = client.Client.CoreV1().Services(ns).Delete(ctx, svcs.Items[i].Name, delOpts)
+			collect(client.Client.CoreV1().Services(ns).Delete(ctx, svcs.Items[i].Name, delOpts))
 		}
 	}
-	if sas, err := client.Client.CoreV1().ServiceAccounts(ns).List(ctx, opts); err == nil {
+	if sas, err := client.Client.CoreV1().ServiceAccounts(ns).List(ctx, opts); err != nil {
+		collect(err)
+	} else {
 		for i := range sas.Items {
-			_ = client.Client.CoreV1().ServiceAccounts(ns).Delete(ctx, sas.Items[i].Name, delOpts)
+			collect(client.Client.CoreV1().ServiceAccounts(ns).Delete(ctx, sas.Items[i].Name, delOpts))
 		}
 	}
-	if secrets, err := client.Client.CoreV1().Secrets(ns).List(ctx, opts); err == nil {
+	if secrets, err := client.Client.CoreV1().Secrets(ns).List(ctx, opts); err != nil {
+		collect(err)
+	} else {
 		for i := range secrets.Items {
-			_ = client.Client.CoreV1().Secrets(ns).Delete(ctx, secrets.Items[i].Name, delOpts)
+			collect(client.Client.CoreV1().Secrets(ns).Delete(ctx, secrets.Items[i].Name, delOpts))
 		}
 	}
-	if cms, err := client.Client.CoreV1().ConfigMaps(ns).List(ctx, opts); err == nil {
+	if cms, err := client.Client.CoreV1().ConfigMaps(ns).List(ctx, opts); err != nil {
+		collect(err)
+	} else {
 		for i := range cms.Items {
-			_ = client.Client.CoreV1().ConfigMaps(ns).Delete(ctx, cms.Items[i].Name, delOpts)
+			collect(client.Client.CoreV1().ConfigMaps(ns).Delete(ctx, cms.Items[i].Name, delOpts))
 		}
 	}
+	return errs
 }
 
 const DeleteBackground = "deleteBackground"

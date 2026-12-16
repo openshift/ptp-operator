@@ -174,37 +174,30 @@ func TestIsTLSTrustError(t *testing.T) {
 }
 
 func TestPublisherSubscriptionsURL(t *testing.T) {
+	ns := ProducerNamespace // defaults to "openshift-ptp"
 	tests := []struct {
 		name     string
 		nodeName string
-		wantSvc  string
+		wantURL  string
 	}{
 		{
 			name:     "simple node name",
 			nodeName: "worker",
-			wantSvc:  "ptp-event-publisher-service-worker",
+			wantURL:  fmt.Sprintf("https://ptp-event-publisher-service-worker.%s.svc.cluster.local:9043/api/ocloudNotifications/v2/subscriptions", ns),
 		},
 		{
 			name:     "FQDN node name (dots stripped)",
 			nodeName: "master2.example.com",
-			wantSvc:  "ptp-event-publisher-service-master2",
+			wantURL:  fmt.Sprintf("https://ptp-event-publisher-service-master2.%s.svc.cluster.local:9043/api/ocloudNotifications/v2/subscriptions", ns),
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got := publisherSubscriptionsURL(tc.nodeName)
-			if !strings.Contains(got, tc.wantSvc) {
-				t.Errorf("publisherSubscriptionsURL(%q) = %q, should contain service %q",
-					tc.nodeName, got, tc.wantSvc)
-			}
-			if !strings.HasSuffix(got, "/api/ocloudNotifications/v2/subscriptions") {
-				t.Errorf("publisherSubscriptionsURL(%q) = %q, should end with subscriptions path",
-					tc.nodeName, got)
-			}
-			if !strings.HasPrefix(got, "https://") {
-				t.Errorf("publisherSubscriptionsURL(%q) = %q, should use https",
-					tc.nodeName, got)
+			if got != tc.wantURL {
+				t.Errorf("publisherSubscriptionsURL(%q)\n got: %q\nwant: %q",
+					tc.nodeName, got, tc.wantURL)
 			}
 		})
 	}

@@ -1669,11 +1669,13 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
 				Expect(nodeName).ToNot(BeEmpty(), "clock-under-test pod node is empty")
 				var err error
+				var consumerCleanup func()
 				if apiVersion == 1 {
 					// v1 delivers events over the cloud-event-proxy sidecar.
 					err = event.CreateConsumerAppWithSidecar(nodeName)
+					consumerCleanup = func() { _ = event.DeleteConsumerNamespace() }
 				} else {
-					err = event.CreateConsumerApp(nodeName)
+					consumerCleanup, err = event.DeployConsumer(nodeName)
 				}
 				if err != nil {
 					if event.Secured() {
@@ -1682,10 +1684,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					Skip(fmt.Sprintf("Consumer app setup failed: %v", err))
 				}
 				DeferCleanup(func() {
-					if event.Secured() {
-						event.CleanupSecuredCerts()
-					}
-					_ = event.DeleteConsumerNamespace()
+					consumerCleanup()
 					if event.PubSub != nil {
 						event.PubSub.Close()
 					}
@@ -1801,14 +1800,15 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				nodeName := publisherPod.Spec.NodeName
 				Expect(nodeName).NotTo(BeEmpty())
 				api := event.NewPublisherAPI(publisherPod)
+				consumerCleanup, deployErr := event.DeployConsumer(nodeName)
 				DeferCleanup(func() {
-					defer func() { Expect(event.DeleteConsumerNamespace()).To(Succeed()) }()
 					Expect(event.ResetSubscriptions(context.Background(), api, nodeName)).To(Succeed())
+					consumerCleanup()
 				})
 
 				By("Starting with an empty subscription store and deploying the consumer")
 				Expect(event.ResetSubscriptions(context.Background(), api, nodeName)).To(Succeed())
-				Expect(event.CreateConsumerApp(nodeName)).To(Succeed())
+				Expect(deployErr).NotTo(HaveOccurred())
 				Expect(event.WaitForConsumerReady(nodeName)).To(Succeed())
 				var subscriptions []pubsub.PubSub
 				var subscription pubsub.PubSub
@@ -1951,6 +1951,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					expectedClockClassStr string
 					crashDone             bool
 					basePushCount         int
+					consumerCleanup       func()
 				)
 
 				BeforeAll(func() {
@@ -1983,11 +1984,13 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					By("Deploying consumer app for event API v2")
 					nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
 					Expect(nodeName).ToNot(BeEmpty(), "clock-under-test pod node is empty")
-					if err := event.CreateConsumerApp(nodeName); err != nil {
+					var deployErr error
+					consumerCleanup, deployErr = event.DeployConsumer(nodeName)
+					if deployErr != nil {
 						if event.Secured() {
-							Fail(fmt.Sprintf("Consumer app setup failed (secured mode must not skip): %v", err))
+							Fail(fmt.Sprintf("Consumer app setup failed (secured mode must not skip): %v", deployErr))
 						}
-						Skip(fmt.Sprintf("Consumer app setup failed: %v", err))
+						Skip(fmt.Sprintf("Consumer app setup failed: %v", deployErr))
 					}
 					if waitErr := event.WaitForConsumerReady(nodeName); waitErr != nil {
 						if event.Secured() {
@@ -2034,12 +2037,20 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					crashDone = true
 				})
 
+				// Collect diagnostics after any failing spec, before AfterAll
+				// tears down the consumer namespace and cloud-event-proxy.
+				JustAfterEach(func() {
+					if CurrentSpecReport().Failed() {
+						event.DumpPushEventDeliveryDiagnostics(fullConfig.DiscoveredClockUnderTestPod)
+					}
+				})
+
 				AfterAll(func() {
 					if event.PubSub != nil {
 						event.PubSub.Close()
 					}
-					if err := event.DeleteConsumerNamespace(); err != nil {
-						logrus.Debugf("Deleting consumer namespace failed: %s", err)
+					if consumerCleanup != nil {
+						consumerCleanup()
 					}
 				})
 
@@ -2067,16 +2078,6 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 						Skip("subscription persistence applies to the CEPv2 cloud-event-proxy only")
 					}
 					Expect(crashDone).To(BeTrue(), "cloud-event-proxy crash setup did not complete")
-
-					// Dump publisher and consumer logs on failure so the next
-					// CI run reveals whether push attempts were made and
-					// whether TLS/OAuth errors rejected them.
-					DeferCleanup(func() {
-						if CurrentSpecReport().Failed() {
-							event.DumpPushEventDeliveryDiagnostics(fullConfig.DiscoveredClockUnderTestPod)
-						}
-					})
-
 					By("Verifying a new event is pushed to the already-subscribed consumer after restart")
 					Eventually(func() (int, error) {
 						return event.ConsumerPushedEventCount(time.Time{})
@@ -2263,15 +2264,15 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				By("Deploying consumer app for event API v2")
 				nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
 				Expect(nodeName).ToNot(BeEmpty(), "clock-under-test pod node is empty")
-				err := event.CreateConsumerApp(nodeName)
-				if err != nil {
+				consumerCleanup, deployErr := event.DeployConsumer(nodeName)
+				if deployErr != nil {
 					if event.Secured() {
-						Fail(fmt.Sprintf("Consumer app setup failed (secured mode must not skip): %v", err))
+						Fail(fmt.Sprintf("Consumer app setup failed (secured mode must not skip): %v", deployErr))
 					}
-					Skip(fmt.Sprintf("Consumer app setup failed: %v", err))
+					Skip(fmt.Sprintf("Consumer app setup failed: %v", deployErr))
 				}
 				DeferCleanup(func() {
-					_ = event.DeleteConsumerNamespace()
+					consumerCleanup()
 					if event.PubSub != nil {
 						event.PubSub.Close()
 					}
@@ -2963,17 +2964,15 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 						Skip("PTP events are not enabled; cannot verify the GNSS event source")
 					}
 					nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
-					// Register cleanup before creation so a partial create (namespace
-					// created, pod not ready) is still removed.
-					DeferCleanup(func() {
-						_ = event.DeleteConsumerNamespace()
-					})
+					var consumerCleanup func()
 					var createErr error
 					if apiVersion == 1 {
 						createErr = event.CreateConsumerAppWithSidecar(nodeName)
+						consumerCleanup = func() { _ = event.DeleteConsumerNamespace() }
 					} else {
-						createErr = event.CreateConsumerApp(nodeName)
+						consumerCleanup, createErr = event.DeployConsumer(nodeName)
 					}
+					DeferCleanup(consumerCleanup)
 					Expect(createErr).To(Succeed())
 					// v2 exposes a publisher health endpoint; v1 readiness is handled
 					// by the sidecar setup.
@@ -3506,12 +3505,12 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
 				Expect(nodeName).ToNot(BeEmpty(), "clock-under-test pod node is empty")
 				By("Deploy consumer app for event API v2")
-				err := event.CreateConsumerApp(nodeName)
-				if err != nil {
+				consumerCleanup, deployErr := event.DeployConsumer(nodeName)
+				if deployErr != nil {
 					if event.Secured() {
-						Fail(fmt.Sprintf("Consumer app setup failed (secured mode must not skip): %v", err))
+						Fail(fmt.Sprintf("Consumer app setup failed (secured mode must not skip): %v", deployErr))
 					}
-					Skip(fmt.Sprintf("Consumer app setup failed: %v", err))
+					Skip(fmt.Sprintf("Consumer app setup failed: %v", deployErr))
 				}
 				// Wait for consumer to be fully ready
 				time.Sleep(10 * time.Second)
@@ -3519,7 +3518,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				event.InitPubSub()
 				// Ensure cleanup regardless of test outcome
 				DeferCleanup(func() {
-					_ = event.DeleteConsumerNamespace()
+					consumerCleanup()
 					if event.PubSub != nil {
 						event.PubSub.Close()
 					}
@@ -3571,6 +3570,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 		})
 
 		Context("WPC GM Events verification (V2)", func() {
+			var wpcV2ConsumerCleanup func()
 			BeforeEach(func() {
 				if fullConfig.PtpModeDiscovered != testconfig.TelcoGrandMasterClock {
 					Skip("test valid only for standalone TGM config")
@@ -3586,8 +3586,9 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
 					if nodeName != "" {
 						logrus.Info("Deploy consumer app for testing event API v2")
-						err := event.CreateConsumerApp(nodeName)
-						Expect(err).ToNot(HaveOccurred(), "Consumer app setup failed")
+						var deployErr error
+						wpcV2ConsumerCleanup, deployErr = event.DeployConsumer(nodeName)
+						Expect(deployErr).ToNot(HaveOccurred(), "Consumer app setup failed")
 
 						// Wait a bit more for the consumer pod to be fully ready
 						logrus.Info("Waiting for consumer pod to be fully ready...")
@@ -3600,13 +3601,11 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 			})
 
 			AfterEach(func() {
-				// Clean up consumer namespace
-				DeferCleanup(func() {
-					err := event.DeleteConsumerNamespace()
-					if err != nil {
-						logrus.Debugf("Deleting consumer namespace failed because of err=%s", err)
-					}
-				})
+				// Clean up consumer
+				if wpcV2ConsumerCleanup != nil {
+					wpcV2ConsumerCleanup()
+					wpcV2ConsumerCleanup = nil
+				}
 
 				// Close internal pubsub
 				if event.PubSub != nil {
@@ -3989,6 +3988,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 		})
 
 		Context("Simulated T-GM Events verification (V2)", func() {
+			var tgmConsumerCleanup func()
 			BeforeEach(func() {
 				if !ptphelper.IsGnssSimulatedCI() {
 					Skip("test valid only when gnss-sim PTY is used (hardware GNSS not present on cluster)")
@@ -4002,20 +4002,19 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				nodeName := gmPod.Spec.NodeName
 				if nodeName != "" {
 					logrus.Info("Deploy consumer app for simulated T-GM event API v2")
-					err := event.CreateConsumerApp(nodeName)
-					Expect(err).ToNot(HaveOccurred(), "Consumer app setup failed")
+					var deployErr error
+					tgmConsumerCleanup, deployErr = event.DeployConsumer(nodeName)
+					Expect(deployErr).ToNot(HaveOccurred(), "Consumer app setup failed")
 					Expect(event.WaitForConsumerReady(nodeName)).To(BeNil(), "Consumer app not ready")
 					event.InitPubSub()
 				}
 			})
 
 			AfterEach(func() {
-				DeferCleanup(func() {
-					err := event.DeleteConsumerNamespace()
-					if err != nil {
-						logrus.Debugf("Deleting consumer namespace failed: err=%s", err)
-					}
-				})
+				if tgmConsumerCleanup != nil {
+					tgmConsumerCleanup()
+					tgmConsumerCleanup = nil
+				}
 				if event.PubSub != nil {
 					event.PubSub.Close()
 				}
@@ -4186,6 +4185,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 		})
 
 		Context("TGMBC - Events verification (V2)", func() {
+			var tgmbcConsumerCleanup func()
 			BeforeEach(func() {
 				if fullConfig.PtpModeDesired != testconfig.TelcoGMBC {
 					Skip("test valid only for TGMBC mode")
@@ -4206,20 +4206,19 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				nodeName := gmPod.Spec.NodeName
 				if nodeName != "" {
 					logrus.Info("Deploy consumer app for TGMBC event API v2")
-					err := event.CreateConsumerApp(nodeName)
-					Expect(err).ToNot(HaveOccurred(), "Consumer app setup failed")
+					var deployErr error
+					tgmbcConsumerCleanup, deployErr = event.DeployConsumer(nodeName)
+					Expect(deployErr).ToNot(HaveOccurred(), "Consumer app setup failed")
 					Expect(event.WaitForConsumerReady(nodeName)).To(BeNil(), "Consumer app not ready")
 					event.InitPubSub()
 				}
 			})
 
 			AfterEach(func() {
-				DeferCleanup(func() {
-					err := event.DeleteConsumerNamespace()
-					if err != nil {
-						logrus.Debugf("Deleting consumer namespace failed: err=%s", err)
-					}
-				})
+				if tgmbcConsumerCleanup != nil {
+					tgmbcConsumerCleanup()
+					tgmbcConsumerCleanup = nil
+				}
 				if event.PubSub != nil {
 					event.PubSub.Close()
 				}
@@ -6657,11 +6656,12 @@ func setupOsClockSyncStateEvents(nodeName string) osClockEventContext {
 		return ctx
 	}
 	logrus.Info("Deploy consumer app for OsClockSyncStateChange monitoring")
-	if createErr := event.CreateConsumerApp(nodeName); createErr != nil {
+	consumerCleanup, deployErr := event.DeployConsumer(nodeName)
+	if deployErr != nil {
 		if event.Secured() {
-			Fail(fmt.Sprintf("PTP events not available (secured mode must not skip): %s", createErr))
+			Fail(fmt.Sprintf("PTP events not available (secured mode must not skip): %s", deployErr))
 		}
-		logrus.Warnf("PTP events not available: %s; skipping OsClockSyncStateChange checks", createErr)
+		logrus.Warnf("PTP events not available: %s; skipping OsClockSyncStateChange checks", deployErr)
 		return ctx
 	}
 	if waitErr := event.WaitForConsumerReady(nodeName); waitErr != nil {
@@ -6669,6 +6669,7 @@ func setupOsClockSyncStateEvents(nodeName string) osClockEventContext {
 			Fail(fmt.Sprintf("Consumer app not ready (secured mode must not skip): %s", waitErr))
 		}
 		logrus.Warnf("Consumer app not ready: %s; skipping OsClockSyncStateChange checks", waitErr)
+		consumerCleanup()
 		return ctx
 	}
 	event.InitPubSub()
@@ -6676,12 +6677,13 @@ func setupOsClockSyncStateEvents(nodeName string) osClockEventContext {
 	ch, subscriberID := event.PubSub.Subscribe(string(ptpEvent.OsClockSyncStateChange), incomingEventsBuffer)
 	termMonitor, monErr := event.MonitorPodLogsRegex(context.Background())
 	if monErr != nil {
+		if event.Secured() {
+			Fail(fmt.Sprintf("Could not start event monitoring in secured mode (consumer is mandatory): %v", monErr))
+		}
 		logrus.Warnf("Could not start event monitoring: %s; skipping OsClockSyncStateChange checks", monErr)
 		event.PubSub.Unsubscribe(string(ptpEvent.OsClockSyncStateChange), subscriberID)
 		event.PubSub.Close()
-		if deleteErr := event.DeleteConsumerNamespace(); deleteErr != nil {
-			logrus.Debugf("Deleting consumer namespace failed: %s", deleteErr)
-		}
+		consumerCleanup()
 		return ctx
 	}
 	ctx.ch = ch
@@ -6690,9 +6692,7 @@ func setupOsClockSyncStateEvents(nodeName string) osClockEventContext {
 		stopMonitor(termMonitor)
 		event.PubSub.Unsubscribe(string(ptpEvent.OsClockSyncStateChange), subscriberID)
 		event.PubSub.Close()
-		if deleteErr := event.DeleteConsumerNamespace(); deleteErr != nil {
-			logrus.Debugf("Deleting consumer namespace failed: %s", deleteErr)
-		}
+		consumerCleanup()
 	})
 	return ctx
 }
@@ -6775,11 +6775,12 @@ func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replay
 		return ctx
 	}
 	logrus.Info("Deploy consumer app for BC clock class event monitoring")
-	if createErr := event.CreateConsumerApp(nodeName); createErr != nil {
+	consumerCleanup, deployErr := event.DeployConsumer(nodeName)
+	if deployErr != nil {
 		if event.Secured() {
-			Fail(fmt.Sprintf("PTP events not available (secured mode must not skip): %s", createErr))
+			Fail(fmt.Sprintf("PTP events not available (secured mode must not skip): %s", deployErr))
 		}
-		logrus.Warnf("PTP events not available: %s; skipping event checks", createErr)
+		logrus.Warnf("PTP events not available: %s; skipping event checks", deployErr)
 		return ctx
 	}
 	if waitErr := event.WaitForConsumerReady(nodeName); waitErr != nil {
@@ -6787,6 +6788,7 @@ func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replay
 			Fail(fmt.Sprintf("Consumer app not ready (secured mode must not skip): %s", waitErr))
 		}
 		logrus.Warnf("Consumer app not ready: %s; skipping event checks", waitErr)
+		consumerCleanup()
 		return ctx
 	}
 	event.InitPubSub()
@@ -6799,6 +6801,9 @@ func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replay
 	ctx.subs, eventCleanup = event.SubscribeToGMChangeEvents(100, false, 0)
 	termMonitor, monErr := event.MonitorPodLogsRegex(monitorCtx)
 	if monErr != nil {
+		if event.Secured() {
+			Fail(fmt.Sprintf("Could not start event monitoring in secured mode (consumer is mandatory): %v", monErr))
+		}
 		logrus.Warnf("Could not start event monitoring: %s; skipping event checks", monErr)
 	} else {
 		ctx.available = true
@@ -6823,9 +6828,7 @@ func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replay
 		}
 		eventCleanup()
 		event.PubSub.Close()
-		if deleteErr := event.DeleteConsumerNamespace(); deleteErr != nil {
-			logrus.Debugf("Deleting consumer namespace failed: %s", deleteErr)
-		}
+		consumerCleanup()
 	})
 	return ctx
 }
