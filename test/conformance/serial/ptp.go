@@ -1673,7 +1673,11 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				if apiVersion == 1 {
 					// v1 delivers events over the cloud-event-proxy sidecar.
 					err = event.CreateConsumerAppWithSidecar(nodeName)
-					consumerCleanup = func() { _ = event.DeleteConsumerNamespace() }
+					consumerCleanup = func() {
+						if delErr := event.DeleteConsumerNamespace(); delErr != nil {
+							logrus.Errorf("v1 consumer cleanup: %v", delErr)
+						}
+					}
 				} else {
 					consumerCleanup, err = event.DeployConsumer(nodeName)
 				}
@@ -2968,7 +2972,11 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					var createErr error
 					if apiVersion == 1 {
 						createErr = event.CreateConsumerAppWithSidecar(nodeName)
-						consumerCleanup = func() { _ = event.DeleteConsumerNamespace() }
+						consumerCleanup = func() {
+							if delErr := event.DeleteConsumerNamespace(); delErr != nil {
+								logrus.Errorf("v1 consumer cleanup: %v", delErr)
+							}
+						}
 					} else {
 						consumerCleanup, createErr = event.DeployConsumer(nodeName)
 					}

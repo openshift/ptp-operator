@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	kerrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 func TestIsCertificateRejection(t *testing.T) {
@@ -356,25 +357,169 @@ func TestClassifyUnauthResponse(t *testing.T) {
 	}
 }
 
-func TestShouldRestoreSnapshot(t *testing.T) {
-	t.Run("nil Secret — resource did not pre-exist, should delete", func(t *testing.T) {
-		if ShouldRestoreSecret(nil) {
-			t.Error("ShouldRestoreSecret(nil) = true, want false")
+// fakeCleanupActions records which operations were called and allows
+// injecting errors into DeleteConsumerPod and WaitForPodTermination.
+type fakeCleanupActions struct {
+	deletePodErr    error
+	waitErr         error
+	deletePodCalled bool
+	waitCalled      bool
+	releaseCalled   bool
+}
+
+func (f *fakeCleanupActions) DeleteConsumerPod() error {
+	f.deletePodCalled = true
+	return f.deletePodErr
+}
+
+func (f *fakeCleanupActions) WaitForPodTermination() error {
+	f.waitCalled = true
+	return f.waitErr
+}
+
+func (f *fakeCleanupActions) ReleaseClusterResources() {
+	f.releaseCalled = true
+}
+
+func TestRunSecuredCleanup(t *testing.T) {
+	t.Run("happy path: delete+wait succeed, release called", func(t *testing.T) {
+		f := &fakeCleanupActions{}
+		err := RunSecuredCleanup(f)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !f.deletePodCalled {
+			t.Error("DeleteConsumerPod not called")
+		}
+		if !f.waitCalled {
+			t.Error("WaitForPodTermination not called")
+		}
+		if !f.releaseCalled {
+			t.Error("ReleaseClusterResources not called")
 		}
 	})
-	t.Run("non-nil Secret — resource pre-existed, should restore", func(t *testing.T) {
-		if !ShouldRestoreSecret(&corev1.Secret{}) {
-			t.Error("ShouldRestoreSecret(&Secret{}) = false, want true")
+
+	t.Run("pod delete non-NotFound error: release NOT called", func(t *testing.T) {
+		f := &fakeCleanupActions{
+			deletePodErr: fmt.Errorf("connection refused"),
+		}
+		err := RunSecuredCleanup(f)
+		if err == nil {
+			t.Fatal("expected error, got nil")
+		}
+		if !strings.Contains(err.Error(), "consumer pod delete") {
+			t.Errorf("error should mention pod delete: %v", err)
+		}
+		if f.waitCalled {
+			t.Error("WaitForPodTermination should NOT be called after delete failure")
+		}
+		if f.releaseCalled {
+			t.Error("ReleaseClusterResources should NOT be called after delete failure")
 		}
 	})
-	t.Run("nil ConfigMap — delete", func(t *testing.T) {
-		if ShouldRestoreConfigMap(nil) {
-			t.Error("ShouldRestoreConfigMap(nil) = true, want false")
+
+	t.Run("pod termination wait failure: release NOT called", func(t *testing.T) {
+		f := &fakeCleanupActions{
+			waitErr: fmt.Errorf("pod still exists after 60s"),
+		}
+		err := RunSecuredCleanup(f)
+		if err == nil {
+			t.Fatal("expected error, got nil")
+		}
+		if !strings.Contains(err.Error(), "termination wait") {
+			t.Errorf("error should mention termination wait: %v", err)
+		}
+		if !f.deletePodCalled {
+			t.Error("DeleteConsumerPod should be called")
+		}
+		if f.releaseCalled {
+			t.Error("ReleaseClusterResources should NOT be called after wait failure")
 		}
 	})
-	t.Run("non-nil ConfigMap — restore", func(t *testing.T) {
-		if !ShouldRestoreConfigMap(&corev1.ConfigMap{}) {
-			t.Error("ShouldRestoreConfigMap(&ConfigMap{}) = false, want true")
+
+	t.Run("pod already gone (NotFound): wait and release still called", func(t *testing.T) {
+		notFound := kerrors.NewNotFound(corev1.Resource("pods"), "consumer")
+		f := &fakeCleanupActions{
+			deletePodErr: notFound,
+		}
+		err := RunSecuredCleanup(f)
+		if err != nil {
+			t.Fatalf("NotFound should not be an error: %v", err)
+		}
+		if !f.waitCalled {
+			t.Error("WaitForPodTermination should be called even after NotFound")
+		}
+		if !f.releaseCalled {
+			t.Error("ReleaseClusterResources should be called after NotFound")
+		}
+	})
+}
+
+func TestSnapshotPublisherInputs(t *testing.T) {
+	t.Run("happy path: both exist", func(t *testing.T) {
+		get := func(name string) (interface{}, error) {
+			switch name {
+			case "ptp-event-publisher-client-tls":
+				return &corev1.Secret{Data: map[string][]byte{"tls.crt": []byte("cert")}}, nil
+			case "ptp-event-publisher-client-ca":
+				return &corev1.ConfigMap{Data: map[string]string{"ca": "bundle"}}, nil
+			}
+			return nil, fmt.Errorf("unknown")
+		}
+		s, cm, err := SnapshotPublisherInputs(get)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if s == nil || cm == nil {
+			t.Fatal("expected non-nil snapshots")
+		}
+	})
+
+	t.Run("both NotFound: nil snapshots, no error", func(t *testing.T) {
+		get := func(name string) (interface{}, error) {
+			return nil, kerrors.NewNotFound(corev1.Resource("secrets"), name)
+		}
+		s, cm, err := SnapshotPublisherInputs(get)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if s != nil || cm != nil {
+			t.Error("expected nil snapshots for NotFound")
+		}
+	})
+
+	t.Run("Secret read non-NotFound error: error returned, nothing snapshotted", func(t *testing.T) {
+		get := func(name string) (interface{}, error) {
+			if name == "ptp-event-publisher-client-tls" {
+				return nil, fmt.Errorf("connection refused")
+			}
+			return &corev1.ConfigMap{}, nil
+		}
+		s, cm, err := SnapshotPublisherInputs(get)
+		if err == nil {
+			t.Fatal("expected error for non-NotFound GET failure")
+		}
+		if !strings.Contains(err.Error(), "snapshot publisher client Secret") {
+			t.Errorf("error should mention Secret snapshot: %v", err)
+		}
+		if s != nil || cm != nil {
+			t.Error("snapshots should be nil on error")
+		}
+	})
+
+	t.Run("ConfigMap read non-NotFound error: error returned", func(t *testing.T) {
+		get := func(name string) (interface{}, error) {
+			if name == "ptp-event-publisher-client-ca" {
+				return nil, fmt.Errorf("server timeout")
+			}
+			return &corev1.Secret{}, nil
+		}
+		_, _, err := SnapshotPublisherInputs(get)
+		if err == nil {
+			t.Fatal("expected error for non-NotFound GET failure")
+		}
+		if !strings.Contains(err.Error(), "snapshot publisher client CA") {
+			t.Errorf("error should mention CA ConfigMap snapshot: %v", err)
 		}
 	})
 }

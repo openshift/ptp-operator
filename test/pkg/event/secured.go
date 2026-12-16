@@ -585,6 +585,37 @@ func deleteConsumerAuthDelegator() {
 
 // DeploySecuredConsumer performs the full secured consumer setup:
 // namespace, ServiceAccount, auth-delegator CRB, TLS certs, Service,
+// ResourceGetter abstracts the GET for a named resource so
+// SnapshotPublisherInputs can be unit-tested without a cluster.
+type ResourceGetter func(name string) (interface{}, error)
+
+// SnapshotPublisherInputs reads the current publisher client Secret and
+// CA ConfigMap. NotFound means the resource didn't pre-exist (snapshot
+// is nil). Any other GET error is returned so cleanup never deletes a
+// pre-existing resource after a failed read.
+func SnapshotPublisherInputs(get ResourceGetter) (*corev1.Secret, *corev1.ConfigMap, error) {
+	var origSecret *corev1.Secret
+	var origCM *corev1.ConfigMap
+
+	if obj, err := get(publisherClientCertsSecret); err == nil {
+		if s, ok := obj.(*corev1.Secret); ok {
+			origSecret = s.DeepCopy()
+		}
+	} else if !kerrors.IsNotFound(err) {
+		return nil, nil, fmt.Errorf("snapshot publisher client Secret: %w", err)
+	}
+
+	if obj, err := get(publisherClientCAConfigMap); err == nil {
+		if cm, ok := obj.(*corev1.ConfigMap); ok {
+			origCM = cm.DeepCopy()
+		}
+	} else if !kerrors.IsNotFound(err) {
+		return nil, nil, fmt.Errorf("snapshot publisher client CA ConfigMap: %w", err)
+	}
+
+	return origSecret, origCM, nil
+}
+
 // and consumer pod. It saves any pre-existing publisher inputs before
 // overwriting them. The returned cleanup function tears down in the
 // correct order (consumer → CRB → publisher inputs → namespace) and
@@ -599,19 +630,18 @@ func DeploySecuredConsumer(nodeNameFull string) (cleanup func(), err error) {
 	ctx := context.TODO()
 
 	// --- Save publisher inputs before any mutation ---
-	// Fail on non-NotFound errors so a transient GET failure doesn't
-	// cause cleanup to delete a pre-existing resource.
-	var origPubSecret *corev1.Secret
-	var origPubCACM *corev1.ConfigMap
-	if s, getErr := client.Client.CoreV1().Secrets(ProducerNamespace).Get(ctx, publisherClientCertsSecret, metav1.GetOptions{}); getErr == nil {
-		origPubSecret = s.DeepCopy()
-	} else if !kerrors.IsNotFound(getErr) {
-		return nopCleanup, fmt.Errorf("snapshot publisher client Secret: %w", getErr)
-	}
-	if cm, getErr := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Get(ctx, publisherClientCAConfigMap, metav1.GetOptions{}); getErr == nil {
-		origPubCACM = cm.DeepCopy()
-	} else if !kerrors.IsNotFound(getErr) {
-		return nopCleanup, fmt.Errorf("snapshot publisher client CA ConfigMap: %w", getErr)
+	origPubSecret, origPubCACM, snapErr := SnapshotPublisherInputs(func(name string) (interface{}, error) {
+		switch name {
+		case publisherClientCertsSecret:
+			return client.Client.CoreV1().Secrets(ProducerNamespace).Get(ctx, name, metav1.GetOptions{})
+		case publisherClientCAConfigMap:
+			return client.Client.CoreV1().ConfigMaps(ProducerNamespace).Get(ctx, name, metav1.GetOptions{})
+		default:
+			return nil, fmt.Errorf("unknown resource %s", name)
+		}
+	})
+	if snapErr != nil {
+		return nopCleanup, snapErr
 	}
 
 	// Build the cleanup function that captures saved state via closure.
@@ -647,7 +677,8 @@ func DeploySecuredConsumer(nodeNameFull string) (cleanup func(), err error) {
 			return nopCleanup, fmt.Errorf("previous consumer pod still running: %w", err)
 		}
 		if err := waitForPodGone(ConsumerNamespace, "trust-probe", 30*time.Second); err != nil {
-			logrus.Warnf("trust-probe pod still present: %v", err)
+			cleanup()
+			return nopCleanup, fmt.Errorf("previous trust-probe pod still running: %w", err)
 		}
 		securedNsUID = "" // shared, not owned
 	} else if kerrors.IsNotFound(nsErr) {
@@ -722,43 +753,80 @@ func DeploySecuredConsumer(nodeNameFull string) (cleanup func(), err error) {
 // double-clean.
 func nopCleanup() {}
 
+// CleanupActions abstracts the side-effecting operations in the secured
+// consumer teardown so the decision logic (order, abort-on-failure) is
+// unit-testable with a fake.
+type CleanupActions interface {
+	// DeleteConsumerPod deletes the consumer pod and returns an error.
+	// A NotFound error means the pod is already gone (success).
+	DeleteConsumerPod() error
+	// WaitForPodTermination waits until the consumer pod is gone.
+	WaitForPodTermination() error
+	// ReleaseClusterResources removes SA, secrets, CRB, restores
+	// publisher inputs, and handles namespace cleanup.
+	ReleaseClusterResources()
+}
+
+// RunSecuredCleanup executes the cleanup decision logic:
+//  1. Delete consumer pod.
+//  2. Wait for confirmed termination.
+//  3. Only if termination is confirmed, release cluster resources.
+//
+// If deletion fails with a non-NotFound error, or the termination
+// wait fails, resources are preserved and an error is returned.
+// This function is the testable core; buildSecuredCleanup wraps it.
+func RunSecuredCleanup(actions CleanupActions) error {
+	if err := actions.DeleteConsumerPod(); err != nil && !kerrors.IsNotFound(err) {
+		logrus.Errorf("secured cleanup: consumer pod delete failed (preserving resources): %v", err)
+		return fmt.Errorf("consumer pod delete: %w", err)
+	}
+	if err := actions.WaitForPodTermination(); err != nil {
+		logrus.Errorf("secured cleanup: pod termination wait failed (preserving resources): %v", err)
+		return fmt.Errorf("pod termination wait: %w", err)
+	}
+	actions.ReleaseClusterResources()
+	return nil
+}
+
+// prodCleanupActions implements CleanupActions using the real Kubernetes
+// client. It is the production path called by buildSecuredCleanup.
+type prodCleanupActions struct {
+	origPubSecret *corev1.Secret
+	origPubCACM   *corev1.ConfigMap
+}
+
+func (a *prodCleanupActions) DeleteConsumerPod() error {
+	return client.Client.CoreV1().Pods(ConsumerNamespace).Delete(
+		context.TODO(), ConsumerPodName, metav1.DeleteOptions{})
+}
+
+func (a *prodCleanupActions) WaitForPodTermination() error {
+	return waitForPodGone(ConsumerNamespace, ConsumerPodName, 60*time.Second)
+}
+
+func (a *prodCleanupActions) ReleaseClusterResources() {
+	ctx := context.TODO()
+	// Remaining namespace-scoped resources (service, SA, secrets, configmaps).
+	if errs := deleteTestOwnedResources(ConsumerNamespace); len(errs) > 0 {
+		logrus.Warnf("secured cleanup: deleteTestOwnedResources: %v", errs)
+	}
+	deleteConsumerAuthDelegator()
+	restoreOrDeletePublisherInput(ctx, a.origPubSecret, a.origPubCACM)
+	deleteSecuredNamespace()
+}
+
 // buildSecuredCleanup builds a cleanup function that tears down secured
 // consumer resources and restores any pre-existing publisher inputs.
 func buildSecuredCleanup(origPubSecret *corev1.Secret, origPubCACM *corev1.ConfigMap) func() {
 	return func() {
-		ctx := context.TODO()
-
-		// 1. Consumer pod, service, SA (namespace-scoped, labelled).
-		if errs := deleteTestOwnedResources(ConsumerNamespace); len(errs) > 0 {
-			logrus.Warnf("secured cleanup: deleteTestOwnedResources: %v", errs)
+		actions := &prodCleanupActions{
+			origPubSecret: origPubSecret,
+			origPubCACM:   origPubCACM,
 		}
-		// Wait for the consumer pod to terminate before removing the
-		// CRB and publisher inputs it depends on.
-		if err := waitForPodGone(ConsumerNamespace, ConsumerPodName, 60*time.Second); err != nil {
-			logrus.Warnf("secured cleanup: %v", err)
+		if err := RunSecuredCleanup(actions); err != nil {
+			logrus.Warnf("secured cleanup incomplete: %v", err)
 		}
-
-		// 2. CRB (cluster-scoped).
-		deleteConsumerAuthDelegator()
-
-		// 3. Publisher inputs: restore if pre-existing, delete if test-created.
-		restoreOrDeletePublisherInput(ctx, origPubSecret, origPubCACM)
-
-		// 4. Namespace: delete if test-created (UID precondition), leave if shared.
-		deleteSecuredNamespace()
 	}
-}
-
-// ShouldRestoreSecret returns true when a pre-existing Secret snapshot
-// was captured, meaning cleanup should restore rather than delete.
-func ShouldRestoreSecret(snapshot *corev1.Secret) bool {
-	return snapshot != nil
-}
-
-// ShouldRestoreConfigMap returns true when a pre-existing ConfigMap
-// snapshot was captured, meaning cleanup should restore rather than delete.
-func ShouldRestoreConfigMap(snapshot *corev1.ConfigMap) bool {
-	return snapshot != nil
 }
 
 // restoreOrDeletePublisherInput restores pre-existing publisher inputs or

@@ -861,7 +861,20 @@ func DeleteConsumerNamespace() error {
 		}
 		return nil
 	}
-	err := namespaces.Delete(ConsumerNamespace, client.Client)
+	// When the test owns the namespace, delete with a UID precondition
+	// to avoid removing a namespace recreated by another component.
+	delOpts := metav1.DeleteOptions{}
+	if securedNsUID != "" {
+		uid := securedNsUID
+		delOpts.Preconditions = &metav1.Preconditions{UID: &uid}
+	}
+	err := testclient.Client.CoreV1().Namespaces().Delete(
+		context.TODO(), ConsumerNamespace, delOpts)
+	if kerrors.IsConflict(err) || kerrors.IsNotFound(err) {
+		// UID mismatch (replacement namespace) or already gone — not ours.
+		logrus.Infof("Namespace %s is not ours (UID conflict or gone); skipping delete", ConsumerNamespace)
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("could not delete namespace=%s: %w", ConsumerNamespace, err)
 	}
