@@ -455,8 +455,15 @@ if [[ "$RUN_PHASE" == "all" || "$RUN_PHASE" == "deploy" ]]; then
     run_quiet_with_log_dump_on_failure "make-deploy-all" sh -c "make deploy-all || true"
     cd -
 
-    step "Patching webhook for cert-manager CA injection (kind)"
+    step "Patching webhooks for cert-manager CA injection (kind)"
     run_quiet_with_log_dump_on_failure "retry-patch-webhook-ca" ./retry.sh 60 5 bash -c 'kubectl patch validatingwebhookconfiguration ptpconfig-validating-webhook-configuration --type=strategic --patch-file kind-webhook-ca-patch.yaml && kubectl wait -f kind-webhook-ca-patch.yaml --for=jsonpath={.webhooks[0].clientConfig.caBundle} --timeout=5s'
+    # The event-auth MutatingWebhookConfiguration carries the OpenShift
+    # service.beta.openshift.io/inject-cabundle annotation which is
+    # ignored on Kind. Annotate it for cert-manager CA injection so the
+    # API server trusts the operator's TLS certificate when calling the
+    # webhook. Without this, DaemonSet pod creation fails with
+    # "x509: certificate signed by unknown authority".
+    run_quiet_with_log_dump_on_failure "retry-patch-event-webhook-ca" ./retry.sh 60 5 bash -c 'kubectl patch mutatingwebhookconfiguration ptp-event-mutating-webhook-configuration --type=strategic --patch-file kind-event-webhook-ca-patch.yaml && kubectl wait -f kind-event-webhook-ca-patch.yaml --for=jsonpath={.webhooks[0].clientConfig.caBundle} --timeout=5s'
 
     step "Waiting for ptp-operator rollout"
     run_quiet_with_log_dump_on_failure "kubectl-rollout-status" kubectl rollout status deployment ptp-operator -n openshift-ptp
