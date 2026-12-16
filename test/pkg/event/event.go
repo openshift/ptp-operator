@@ -412,18 +412,24 @@ func CreateConsumerApp(nodeNameFull string) (err error) {
 // provisions TLS/OAuth resources, saves pre-existing publisher inputs,
 // and returns a cleanup that restores them. In plaintext mode it calls
 // CreateConsumerApp and the cleanup deletes the consumer namespace.
-func DeployConsumer(nodeNameFull string) (cleanup func(), err error) {
-	nop := func() {}
+func DeployConsumer(nodeNameFull string) (cleanup func() error, err error) {
+	nop := func() error { return nil }
 	if Secured() {
 		return DeploySecuredConsumer(nodeNameFull)
 	}
+	// Track whether the namespace existed before so we can roll back
+	// a newly created namespace if setup fails partway.
+	nsExistedBefore := namespaces.IsPresent(ConsumerNamespace, client.Client)
 	if err := CreateConsumerApp(nodeNameFull); err != nil {
+		if !nsExistedBefore && namespaces.IsPresent(ConsumerNamespace, client.Client) {
+			if delErr := DeleteConsumerNamespace(); delErr != nil {
+				logrus.Errorf("plaintext rollback: could not delete namespace %s: %v", ConsumerNamespace, delErr)
+			}
+		}
 		return nop, err
 	}
-	return func() {
-		if err := DeleteConsumerNamespace(); err != nil {
-			logrus.Warnf("plaintext consumer cleanup: %v", err)
-		}
+	return func() error {
+		return DeleteConsumerNamespace()
 	}, nil
 }
 
@@ -576,21 +582,50 @@ func CheckConsumerOAuthErrors() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	// Read the full log — no TailLines — so early OAuth failures are not
-	// missed when the consumer has written many lines since startup.
-	opts := corev1.PodLogOptions{Container: ConsumerContainerName}
-	stream, err := testclient.Client.CoreV1().Pods(ConsumerNamespace).
-		GetLogs(ConsumerPodName, &opts).Stream(ctx)
-	if err != nil {
-		return fmt.Errorf("OAuth error check: could not open consumer log stream: %w", err)
+
+	// Check if the consumer container has restarted — if so, also scan
+	// the previous log since OAuth errors from the initial container may
+	// no longer be in the current log.
+	pod, podErr := testclient.Client.CoreV1().Pods(ConsumerNamespace).Get(ctx, ConsumerPodName, metav1.GetOptions{})
+	restartCount := int32(0)
+	if podErr == nil {
+		for _, cs := range pod.Status.ContainerStatuses {
+			if cs.Name == ConsumerContainerName {
+				restartCount = cs.RestartCount
+				break
+			}
+		}
 	}
-	defer stream.Close()
-	content, err := io.ReadAll(stream)
-	if err != nil {
-		return fmt.Errorf("OAuth error check: could not read consumer log stream: %w", err)
+
+	logsToCheck := []bool{false} // current log
+	if restartCount > 0 {
+		logsToCheck = append(logsToCheck, true) // also previous log
 	}
-	if marker := FindOAuthError(string(content)); marker != "" {
-		return fmt.Errorf("consumer log contains %q — the consumer SA likely lacks the system:auth-delegator ClusterRoleBinding", marker)
+
+	for _, previous := range logsToCheck {
+		opts := corev1.PodLogOptions{Container: ConsumerContainerName, Previous: previous}
+		stream, err := testclient.Client.CoreV1().Pods(ConsumerNamespace).
+			GetLogs(ConsumerPodName, &opts).Stream(ctx)
+		if err != nil {
+			if previous {
+				// Previous logs unavailable after restart → inconclusive.
+				return fmt.Errorf("OAuth error check inconclusive: consumer restarted (count=%d) but previous logs unavailable: %w",
+					restartCount, err)
+			}
+			return fmt.Errorf("OAuth error check: could not open consumer log stream: %w", err)
+		}
+		content, readErr := io.ReadAll(stream)
+		stream.Close()
+		if readErr != nil {
+			return fmt.Errorf("OAuth error check: could not read consumer log stream (previous=%v): %w", previous, readErr)
+		}
+		if marker := FindOAuthError(string(content)); marker != "" {
+			label := "current"
+			if previous {
+				label = "previous"
+			}
+			return fmt.Errorf("consumer %s log contains %q — the consumer SA likely lacks the system:auth-delegator ClusterRoleBinding", label, marker)
+		}
 	}
 	return nil
 }
@@ -890,6 +925,71 @@ func DeleteConsumerNamespace() error {
 // Cleanup deletes only resources carrying this label.
 const testOwnerLabel = "ptp-operator.test/owner"
 const testOwnerValue = "conformance"
+
+// deleteTestOwnedPods deletes only pods carrying the testOwnerLabel.
+func deleteTestOwnedPods(ns string) []error {
+	ctx := context.TODO()
+	sel := testOwnerLabel + "=" + testOwnerValue
+	opts := metav1.ListOptions{LabelSelector: sel}
+	delOpts := metav1.DeleteOptions{}
+	var errs []error
+	if podList, err := testclient.Client.CoreV1().Pods(ns).List(ctx, opts); err != nil {
+		if !kerrors.IsNotFound(err) {
+			errs = append(errs, err)
+		}
+	} else {
+		for i := range podList.Items {
+			if err := testclient.Client.CoreV1().Pods(ns).Delete(ctx, podList.Items[i].Name, delOpts); err != nil && !kerrors.IsNotFound(err) {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errs
+}
+
+// deleteTestOwnedNonPods deletes services, SAs, secrets and configmaps
+// carrying the testOwnerLabel (but NOT pods).
+func deleteTestOwnedNonPods(ns string) []error {
+	ctx := context.TODO()
+	sel := testOwnerLabel + "=" + testOwnerValue
+	opts := metav1.ListOptions{LabelSelector: sel}
+	delOpts := metav1.DeleteOptions{}
+	var errs []error
+	collect := func(err error) {
+		if err != nil && !kerrors.IsNotFound(err) {
+			errs = append(errs, err)
+		}
+	}
+	if svcs, err := testclient.Client.CoreV1().Services(ns).List(ctx, opts); err != nil {
+		collect(err)
+	} else {
+		for i := range svcs.Items {
+			collect(testclient.Client.CoreV1().Services(ns).Delete(ctx, svcs.Items[i].Name, delOpts))
+		}
+	}
+	if sas, err := testclient.Client.CoreV1().ServiceAccounts(ns).List(ctx, opts); err != nil {
+		collect(err)
+	} else {
+		for i := range sas.Items {
+			collect(testclient.Client.CoreV1().ServiceAccounts(ns).Delete(ctx, sas.Items[i].Name, delOpts))
+		}
+	}
+	if secrets, err := testclient.Client.CoreV1().Secrets(ns).List(ctx, opts); err != nil {
+		collect(err)
+	} else {
+		for i := range secrets.Items {
+			collect(testclient.Client.CoreV1().Secrets(ns).Delete(ctx, secrets.Items[i].Name, delOpts))
+		}
+	}
+	if cms, err := testclient.Client.CoreV1().ConfigMaps(ns).List(ctx, opts); err != nil {
+		collect(err)
+	} else {
+		for i := range cms.Items {
+			collect(testclient.Client.CoreV1().ConfigMaps(ns).Delete(ctx, cms.Items[i].Name, delOpts))
+		}
+	}
+	return errs
+}
 
 // deleteTestOwnedResources removes pods, services, service accounts,
 // secrets and configmaps carrying the testOwnerLabel in the given

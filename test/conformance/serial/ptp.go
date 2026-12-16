@@ -1669,14 +1669,12 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
 				Expect(nodeName).ToNot(BeEmpty(), "clock-under-test pod node is empty")
 				var err error
-				var consumerCleanup func()
+				var consumerCleanup func() error
 				if apiVersion == 1 {
 					// v1 delivers events over the cloud-event-proxy sidecar.
 					err = event.CreateConsumerAppWithSidecar(nodeName)
-					consumerCleanup = func() {
-						if delErr := event.DeleteConsumerNamespace(); delErr != nil {
-							logrus.Errorf("v1 consumer cleanup: %v", delErr)
-						}
+					consumerCleanup = func() error {
+						return event.DeleteConsumerNamespace()
 					}
 				} else {
 					consumerCleanup, err = event.DeployConsumer(nodeName)
@@ -1687,11 +1685,11 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					}
 					Skip(fmt.Sprintf("Consumer app setup failed: %v", err))
 				}
-				DeferCleanup(func() {
-					consumerCleanup()
+				DeferCleanup(func() error {
 					if event.PubSub != nil {
 						event.PubSub.Close()
 					}
+					return consumerCleanup()
 				})
 				// v2 exposes a publisher health endpoint to poll; v1 readiness
 				// was handled above.
@@ -1805,9 +1803,9 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				Expect(nodeName).NotTo(BeEmpty())
 				api := event.NewPublisherAPI(publisherPod)
 				consumerCleanup, deployErr := event.DeployConsumer(nodeName)
-				DeferCleanup(func() {
+				DeferCleanup(func() error {
 					Expect(event.ResetSubscriptions(context.Background(), api, nodeName)).To(Succeed())
-					consumerCleanup()
+					return consumerCleanup()
 				})
 
 				By("Starting with an empty subscription store and deploying the consumer")
@@ -1955,7 +1953,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					expectedClockClassStr string
 					crashDone             bool
 					basePushCount         int
-					consumerCleanup       func()
+					consumerCleanup       func() error
 				)
 
 				BeforeAll(func() {
@@ -2054,7 +2052,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 						event.PubSub.Close()
 					}
 					if consumerCleanup != nil {
-						consumerCleanup()
+						Expect(consumerCleanup()).To(Succeed(), "secured consumer cleanup failed")
 					}
 				})
 
@@ -2275,11 +2273,11 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					}
 					Skip(fmt.Sprintf("Consumer app setup failed: %v", deployErr))
 				}
-				DeferCleanup(func() {
-					consumerCleanup()
+				DeferCleanup(func() error {
 					if event.PubSub != nil {
 						event.PubSub.Close()
 					}
+					return consumerCleanup()
 				})
 				time.Sleep(10 * time.Second)
 				event.InitPubSub()
@@ -2968,14 +2966,12 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 						Skip("PTP events are not enabled; cannot verify the GNSS event source")
 					}
 					nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
-					var consumerCleanup func()
+					var consumerCleanup func() error
 					var createErr error
 					if apiVersion == 1 {
 						createErr = event.CreateConsumerAppWithSidecar(nodeName)
-						consumerCleanup = func() {
-							if delErr := event.DeleteConsumerNamespace(); delErr != nil {
-								logrus.Errorf("v1 consumer cleanup: %v", delErr)
-							}
+						consumerCleanup = func() error {
+							return event.DeleteConsumerNamespace()
 						}
 					} else {
 						consumerCleanup, createErr = event.DeployConsumer(nodeName)
@@ -3525,11 +3521,11 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				// Initialize pub/sub
 				event.InitPubSub()
 				// Ensure cleanup regardless of test outcome
-				DeferCleanup(func() {
-					consumerCleanup()
+				DeferCleanup(func() error {
 					if event.PubSub != nil {
 						event.PubSub.Close()
 					}
+					return consumerCleanup()
 				})
 
 				By("Subscribe to GM change events and start log monitor")
@@ -3578,7 +3574,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 		})
 
 		Context("WPC GM Events verification (V2)", func() {
-			var wpcV2ConsumerCleanup func()
+			var wpcV2ConsumerCleanup func() error
 			BeforeEach(func() {
 				if fullConfig.PtpModeDiscovered != testconfig.TelcoGrandMasterClock {
 					Skip("test valid only for standalone TGM config")
@@ -3609,15 +3605,12 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 			})
 
 			AfterEach(func() {
-				// Clean up consumer
-				if wpcV2ConsumerCleanup != nil {
-					wpcV2ConsumerCleanup()
-					wpcV2ConsumerCleanup = nil
-				}
-
-				// Close internal pubsub
 				if event.PubSub != nil {
 					event.PubSub.Close()
+				}
+				if wpcV2ConsumerCleanup != nil {
+					Expect(wpcV2ConsumerCleanup()).To(Succeed(), "WPC V2 consumer cleanup failed")
+					wpcV2ConsumerCleanup = nil
 				}
 			})
 
@@ -3996,7 +3989,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 		})
 
 		Context("Simulated T-GM Events verification (V2)", func() {
-			var tgmConsumerCleanup func()
+			var tgmConsumerCleanup func() error
 			BeforeEach(func() {
 				if !ptphelper.IsGnssSimulatedCI() {
 					Skip("test valid only when gnss-sim PTY is used (hardware GNSS not present on cluster)")
@@ -4019,12 +4012,12 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 			})
 
 			AfterEach(func() {
-				if tgmConsumerCleanup != nil {
-					tgmConsumerCleanup()
-					tgmConsumerCleanup = nil
-				}
 				if event.PubSub != nil {
 					event.PubSub.Close()
+				}
+				if tgmConsumerCleanup != nil {
+					Expect(tgmConsumerCleanup()).To(Succeed(), "T-GM consumer cleanup failed")
+					tgmConsumerCleanup = nil
 				}
 			})
 
@@ -4193,7 +4186,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 		})
 
 		Context("TGMBC - Events verification (V2)", func() {
-			var tgmbcConsumerCleanup func()
+			var tgmbcConsumerCleanup func() error
 			BeforeEach(func() {
 				if fullConfig.PtpModeDesired != testconfig.TelcoGMBC {
 					Skip("test valid only for TGMBC mode")
@@ -4223,12 +4216,12 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 			})
 
 			AfterEach(func() {
-				if tgmbcConsumerCleanup != nil {
-					tgmbcConsumerCleanup()
-					tgmbcConsumerCleanup = nil
-				}
 				if event.PubSub != nil {
 					event.PubSub.Close()
+				}
+				if tgmbcConsumerCleanup != nil {
+					Expect(tgmbcConsumerCleanup()).To(Succeed(), "TGMBC consumer cleanup failed")
+					tgmbcConsumerCleanup = nil
 				}
 			})
 

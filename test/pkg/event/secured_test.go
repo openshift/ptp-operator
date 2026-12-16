@@ -7,6 +7,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestIsCertificateRejection(t *testing.T) {
@@ -358,13 +359,19 @@ func TestClassifyUnauthResponse(t *testing.T) {
 }
 
 // fakeCleanupActions records which operations were called and allows
-// injecting errors into DeleteConsumerPod and WaitForPodTermination.
+// injecting errors into each step.
 type fakeCleanupActions struct {
+	podCreated      bool
 	deletePodErr    error
 	waitErr         error
+	releaseErr      error
 	deletePodCalled bool
 	waitCalled      bool
 	releaseCalled   bool
+}
+
+func (f *fakeCleanupActions) PodCreatedByFixture() bool {
+	return f.podCreated
 }
 
 func (f *fakeCleanupActions) DeleteConsumerPod() error {
@@ -377,80 +384,105 @@ func (f *fakeCleanupActions) WaitForPodTermination() error {
 	return f.waitErr
 }
 
-func (f *fakeCleanupActions) ReleaseClusterResources() {
+func (f *fakeCleanupActions) ReleaseClusterResources() error {
 	f.releaseCalled = true
+	return f.releaseErr
 }
 
 func TestRunSecuredCleanup(t *testing.T) {
-	t.Run("happy path: delete+wait succeed, release called", func(t *testing.T) {
-		f := &fakeCleanupActions{}
+	t.Run("happy path: pod created, delete+wait succeed, release called", func(t *testing.T) {
+		f := &fakeCleanupActions{podCreated: true}
 		err := RunSecuredCleanup(f)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if !f.deletePodCalled {
-			t.Error("DeleteConsumerPod not called")
-		}
-		if !f.waitCalled {
-			t.Error("WaitForPodTermination not called")
-		}
-		if !f.releaseCalled {
-			t.Error("ReleaseClusterResources not called")
+		if !f.deletePodCalled || !f.waitCalled || !f.releaseCalled {
+			t.Errorf("delete=%v wait=%v release=%v; all should be true",
+				f.deletePodCalled, f.waitCalled, f.releaseCalled)
 		}
 	})
 
 	t.Run("pod delete non-NotFound error: release NOT called", func(t *testing.T) {
-		f := &fakeCleanupActions{
-			deletePodErr: fmt.Errorf("connection refused"),
-		}
+		f := &fakeCleanupActions{podCreated: true, deletePodErr: fmt.Errorf("connection refused")}
 		err := RunSecuredCleanup(f)
-		if err == nil {
-			t.Fatal("expected error, got nil")
+		if err == nil || !strings.Contains(err.Error(), "consumer pod delete") {
+			t.Errorf("expected pod delete error, got: %v", err)
 		}
-		if !strings.Contains(err.Error(), "consumer pod delete") {
-			t.Errorf("error should mention pod delete: %v", err)
-		}
-		if f.waitCalled {
-			t.Error("WaitForPodTermination should NOT be called after delete failure")
-		}
-		if f.releaseCalled {
-			t.Error("ReleaseClusterResources should NOT be called after delete failure")
+		if f.waitCalled || f.releaseCalled {
+			t.Error("wait and release should NOT be called after delete failure")
 		}
 	})
 
 	t.Run("pod termination wait failure: release NOT called", func(t *testing.T) {
-		f := &fakeCleanupActions{
-			waitErr: fmt.Errorf("pod still exists after 60s"),
-		}
+		f := &fakeCleanupActions{podCreated: true, waitErr: fmt.Errorf("pod still exists after 60s")}
 		err := RunSecuredCleanup(f)
-		if err == nil {
-			t.Fatal("expected error, got nil")
-		}
-		if !strings.Contains(err.Error(), "termination wait") {
-			t.Errorf("error should mention termination wait: %v", err)
-		}
-		if !f.deletePodCalled {
-			t.Error("DeleteConsumerPod should be called")
+		if err == nil || !strings.Contains(err.Error(), "termination wait") {
+			t.Errorf("expected wait error, got: %v", err)
 		}
 		if f.releaseCalled {
-			t.Error("ReleaseClusterResources should NOT be called after wait failure")
+			t.Error("release should NOT be called after wait failure")
 		}
 	})
 
 	t.Run("pod already gone (NotFound): wait and release still called", func(t *testing.T) {
 		notFound := kerrors.NewNotFound(corev1.Resource("pods"), "consumer")
-		f := &fakeCleanupActions{
-			deletePodErr: notFound,
-		}
+		f := &fakeCleanupActions{podCreated: true, deletePodErr: notFound}
 		err := RunSecuredCleanup(f)
 		if err != nil {
 			t.Fatalf("NotFound should not be an error: %v", err)
 		}
-		if !f.waitCalled {
-			t.Error("WaitForPodTermination should be called even after NotFound")
+		if !f.waitCalled || !f.releaseCalled {
+			t.Error("wait and release should be called after NotFound")
+		}
+	})
+
+	t.Run("fixture did not create pod: skip delete+wait, release called", func(t *testing.T) {
+		f := &fakeCleanupActions{podCreated: false}
+		err := RunSecuredCleanup(f)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if f.deletePodCalled || f.waitCalled {
+			t.Error("delete and wait should NOT be called when fixture did not create the pod")
 		}
 		if !f.releaseCalled {
-			t.Error("ReleaseClusterResources should be called after NotFound")
+			t.Error("release should still be called")
+		}
+	})
+
+	t.Run("release error propagated", func(t *testing.T) {
+		f := &fakeCleanupActions{podCreated: true, releaseErr: fmt.Errorf("restore failed")}
+		err := RunSecuredCleanup(f)
+		if err == nil || !strings.Contains(err.Error(), "release cluster resources") {
+			t.Errorf("expected release error, got: %v", err)
+		}
+	})
+}
+
+// TestCleanupCallbackPropagatesError verifies that a cleanup callback built
+// around RunSecuredCleanup returns errors to callers (not nil) so DeferCleanup
+// fails the spec.
+func TestCleanupCallbackPropagatesError(t *testing.T) {
+	t.Run("wait failure propagated through callback", func(t *testing.T) {
+		f := &fakeCleanupActions{podCreated: true, waitErr: fmt.Errorf("pod stuck terminating")}
+		// Simulate what buildSecuredCleanup does: wrap RunSecuredCleanup in a closure.
+		callback := func() error { return RunSecuredCleanup(f) }
+		err := callback()
+		if err == nil {
+			t.Fatal("callback must return the RunSecuredCleanup error, got nil")
+		}
+		if !strings.Contains(err.Error(), "termination wait") {
+			t.Errorf("callback error should mention wait: %v", err)
+		}
+	})
+	t.Run("no-pod cleanup returns nil", func(t *testing.T) {
+		f := &fakeCleanupActions{podCreated: false}
+		callback := func() error { return RunSecuredCleanup(f) }
+		if err := callback(); err != nil {
+			t.Fatalf("expected nil, got: %v", err)
+		}
+		if f.deletePodCalled {
+			t.Error("should not delete a pod the fixture did not create")
 		}
 	})
 }
@@ -520,6 +552,42 @@ func TestSnapshotPublisherInputs(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "snapshot publisher client CA") {
 			t.Errorf("error should mention CA ConfigMap snapshot: %v", err)
+		}
+	})
+
+	t.Run("leftover Secret with test-owner label: error returned", func(t *testing.T) {
+		get := func(name string) (interface{}, error) {
+			if name == "ptp-event-publisher-client-tls" {
+				return &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{testOwnerLabel: testOwnerValue}},
+				}, nil
+			}
+			return nil, kerrors.NewNotFound(corev1.Resource("configmaps"), name)
+		}
+		_, _, err := SnapshotPublisherInputs(get)
+		if err == nil {
+			t.Fatal("expected error for leftover test-owned Secret")
+		}
+		if !strings.Contains(err.Error(), "leftover") {
+			t.Errorf("error should mention leftover: %v", err)
+		}
+	})
+
+	t.Run("leftover ConfigMap with test-owner label: error returned", func(t *testing.T) {
+		get := func(name string) (interface{}, error) {
+			if name == "ptp-event-publisher-client-ca" {
+				return &corev1.ConfigMap{
+					ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{testOwnerLabel: testOwnerValue}},
+				}, nil
+			}
+			return &corev1.Secret{}, nil
+		}
+		_, _, err := SnapshotPublisherInputs(get)
+		if err == nil {
+			t.Fatal("expected error for leftover test-owned ConfigMap")
+		}
+		if !strings.Contains(err.Error(), "leftover") {
+			t.Errorf("error should mention leftover: %v", err)
 		}
 	})
 }

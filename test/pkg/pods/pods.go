@@ -8,6 +8,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/k8snetworkplumbingwg/ptp-operator/test/pkg"
@@ -33,7 +34,30 @@ func ExecCommand(cs *testclient.ClientSet, mergeOutput bool, pod *corev1.Pod, co
 	return ExecCommandCtx(context.Background(), cs, mergeOutput, pod, containerName, command)
 }
 
+// lockedWriter wraps an io.Writer with a mutex so concurrent writes
+// from StreamWithContext are serialized.
+type lockedWriter struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (w *lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
+// snapshot returns an independent copy of the buffer contents.
+func (w *lockedWriter) snapshot() bytes.Buffer {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var cp bytes.Buffer
+	cp.Write(w.buf.Bytes())
+	return cp
+}
+
 // ExecCommandCtx is like ExecCommand but accepts a context for deadline/cancellation control.
+// Output buffers are mutex-synchronized and returned as independent copies.
 func ExecCommandCtx(ctx context.Context, cs *testclient.ClientSet, mergeOutput bool, pod *corev1.Pod, containerName string, command []string) (stdoutBuf, stderrBuf bytes.Buffer, err error) {
 	req := testclient.Client.CoreV1().RESTClient().
 		Post().
@@ -44,35 +68,42 @@ func ExecCommandCtx(ctx context.Context, cs *testclient.ClientSet, mergeOutput b
 		VersionedParams(&corev1.PodExecOptions{
 			Container: containerName,
 			Command:   command,
-			Stdin:     false, // Disable stdin for non-interactive commands
+			Stdin:     false,
 			Stdout:    true,
 			Stderr:    true,
-			TTY:       false, // Always disable TTY
+			TTY:       false,
 		}, scheme.ParameterCodec)
 
-	// Note: Using SPDY executor (deprecated but still functional)
-	// TODO: Upgrade to WebSocket executor when client-go version supports it
 	exec, err := remotecommand.NewSPDYExecutor(cs.Config, "POST", req.URL())
 	if err != nil {
 		return stdoutBuf, stderrBuf, err
 	}
 
-	// Always stream to separate buffers first
-	err = exec.StreamWithContext(ctx, remotecommand.StreamOptions{
-		Stdin:  nil, // No stdin for non-interactive commands
-		Stdout: &stdoutBuf,
-		Stderr: &stderrBuf,
-		Tty:    false, // Always disable TTY
+	outW := &lockedWriter{}
+	errW := &lockedWriter{}
+	streamErr := exec.StreamWithContext(ctx, remotecommand.StreamOptions{
+		Stdin:  nil,
+		Stdout: outW,
+		Stderr: errW,
+		Tty:    false,
 	})
 
-	// If mergeOutput is true, append stderr content to stdout buffer
+	// Return independent snapshots so callers never share buffer state.
+	stdoutBuf = outW.snapshot()
+	stderrBuf = errW.snapshot()
 	if mergeOutput {
 		stdoutBuf.Write(stderrBuf.Bytes())
 	}
 
-	logrus.Tracef("ExecCommand podName=%s containerName=%s command=%v stdout=%s stderr=%s err=%s", pod.Name, containerName, command, stdoutBuf.String(), stderrBuf.String(), err)
-	if err != nil {
-		return stdoutBuf, stderrBuf, fmt.Errorf("exec.StreamWithContext failure. Stdout: %s, Stderr: %s, Err: %w", stdoutBuf.String(), stderrBuf.String(), err)
+	logrus.Tracef("ExecCommand podName=%s containerName=%s command=%v stdout=%s stderr=%s err=%s",
+		pod.Name, containerName, command, stdoutBuf.String(), stderrBuf.String(), streamErr)
+	if streamErr != nil {
+		// Preserve the context error when the deadline/cancellation fired.
+		if ctx.Err() != nil {
+			streamErr = fmt.Errorf("%w: %w", ctx.Err(), streamErr)
+		}
+		return stdoutBuf, stderrBuf, fmt.Errorf("exec.StreamWithContext failure. Stdout: %s, Stderr: %s, Err: %w",
+			stdoutBuf.String(), stderrBuf.String(), streamErr)
 	}
 
 	return stdoutBuf, stderrBuf, nil
