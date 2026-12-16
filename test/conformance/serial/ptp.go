@@ -2051,6 +2051,16 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 						Skip("subscription persistence applies to the CEPv2 cloud-event-proxy only")
 					}
 					Expect(crashDone).To(BeTrue(), "cloud-event-proxy crash setup did not complete")
+
+					// Dump publisher and consumer logs on failure so the next
+					// CI run reveals whether push attempts were made and
+					// whether TLS/OAuth errors rejected them.
+					DeferCleanup(func() {
+						if CurrentSpecReport().Failed() {
+							event.DumpPushEventDeliveryDiagnostics(fullConfig.DiscoveredClockUnderTestPod)
+						}
+					})
+
 					By("Verifying a new event is pushed to the already-subscribed consumer after restart")
 					Eventually(func() (int, error) {
 						return event.ConsumerPushedEventCount(time.Time{})

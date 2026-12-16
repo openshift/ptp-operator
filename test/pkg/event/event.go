@@ -524,6 +524,60 @@ func dumpConsumerDiagnostics() {
 	}
 }
 
+// DumpPushEventDeliveryDiagnostics logs consumer and cloud-event-proxy container
+// logs plus the publisher subscription state to help diagnose why pushed events
+// did not reach the consumer after a cloud-event-proxy restart.
+func DumpPushEventDeliveryDiagnostics(publisherPod *corev1.Pod) {
+	logrus.Errorf("=== Push event delivery diagnostics (consumer) ===")
+	dumpConsumerDiagnostics()
+
+	if publisherPod == nil {
+		logrus.Errorf("Publisher diagnostics: publisherPod is nil, skipping")
+		return
+	}
+
+	ctx := context.TODO()
+
+	// Cloud-event-proxy container logs (current and previous).
+	for _, previous := range []bool{false, true} {
+		label := "current"
+		if previous {
+			label = "previous"
+		}
+		tailLines := int64(100)
+		opts := corev1.PodLogOptions{
+			Container: pkg.EventProxyContainerName,
+			TailLines: &tailLines,
+			Previous:  previous,
+		}
+		stream, err := testclient.Client.CoreV1().Pods(publisherPod.Namespace).
+			GetLogs(publisherPod.Name, &opts).Stream(ctx)
+		if err != nil {
+			logrus.Errorf("Publisher diagnostics: could not get %s cloud-event-proxy logs: %v", label, err)
+			continue
+		}
+		scanner := bufio.NewScanner(stream)
+		var lines []string
+		for scanner.Scan() {
+			lines = append(lines, scanner.Text())
+		}
+		stream.Close()
+		if len(lines) > 0 {
+			logrus.Errorf("Publisher diagnostics: %s cloud-event-proxy logs (last %d lines):\n%s",
+				label, len(lines), strings.Join(lines, "\n"))
+		}
+	}
+
+	// Query the publisher subscription endpoint to verify subscriptions persist.
+	curlArgs := CepLocalCurlArgs("/subscriptions")
+	buf, stderr, err := pods.ExecCommand(testclient.Client, false, publisherPod, pkg.EventProxyContainerName, curlArgs)
+	if err != nil {
+		logrus.Errorf("Publisher diagnostics: subscription query failed: %v (stderr: %s)", err, stderr.String())
+	} else {
+		logrus.Errorf("Publisher diagnostics: subscriptions after restart:\n%s", buf.String())
+	}
+}
+
 // WaitForCloudEventProxyReady waits for the cloud-event-proxy to recover
 // after a process kill. It handles two restart models:
 //   - Container restart (Kind): the killed process IS PID 1, container
