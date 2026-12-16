@@ -1710,6 +1710,22 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				By("Verifying a PTP event is delivered to the consumer (subscribe + read)")
 				Expect(event.PushInitialEvent(string(ptpEvent.SyncStateChange), 2*time.Minute)).
 					To(Succeed(), "did not receive a SyncStateChange event via the subscribed consumer")
+
+				// In secured mode, verify that the publisher actually pushed
+				// at least one event to the consumer's callback endpoint.
+				// PushInitialEvent can match either "Got CurrentState" (pull)
+				// or "received event" (push); this assertion ensures the
+				// authenticated push path works end to end.
+				if event.Secured() {
+					By("Verifying at least one pushed event was delivered to the secured consumer")
+					Eventually(func() (int, error) {
+						return event.ConsumerPushedEventCount(time.Time{})
+					}, 2*time.Minute, 5*time.Second).Should(BeNumerically(">", 0),
+						"secured consumer has zero pushed events — publisher→consumer callback delivery is broken")
+
+					By("Checking consumer logs for OAuth/TokenReview errors")
+					Expect(event.CheckConsumerOAuthErrors()).To(Succeed())
+				}
 			})
 
 			// Secured event API: exercises mTLS + bearer-token authentication

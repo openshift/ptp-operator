@@ -231,6 +231,46 @@ func TestTrustProbeCurlCmd(t *testing.T) {
 	}
 }
 
+func TestFindOAuthError(t *testing.T) {
+	tests := []struct {
+		name    string
+		log     string
+		wantHit bool
+	}{
+		{
+			name:    "tokenreviews forbidden",
+			log:     `time="2026-12-16T17:48:25Z" level=warning msg="OAuth token validation failed for /event: TokenReview request failed: tokenreviews.authentication.k8s.io is forbidden"`,
+			wantHit: true,
+		},
+		{
+			name:    "OAuth token validation failed",
+			log:     `level=warning msg="OAuth token validation failed for /event: some error"`,
+			wantHit: true,
+		},
+		{
+			name:    "clean log",
+			log:     `level=info msg="received event abc-123: {\"type\":\"event.sync\"}"` + "\n" + `level=info msg="waiting for events"`,
+			wantHit: false,
+		},
+		{
+			name:    "empty log",
+			log:     "",
+			wantHit: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := FindOAuthError(tc.log)
+			if tc.wantHit && got == "" {
+				t.Errorf("FindOAuthError should have found a marker in %q", tc.log)
+			}
+			if !tc.wantHit && got != "" {
+				t.Errorf("FindOAuthError returned %q, want empty", got)
+			}
+		})
+	}
+}
+
 func TestClassifyUnauthResponse(t *testing.T) {
 	tests := []struct {
 		name       string

@@ -525,11 +525,34 @@ func dumpConsumerDiagnostics() {
 	}
 }
 
-// checkConsumerOAuthErrors scans the consumer container log for OAuth or
-// TokenReview permission errors that indicate the consumer SA is missing
-// the system:auth-delegator ClusterRoleBinding. These errors cause the
-// consumer callback middleware to reject every pushed event with 401.
-func checkConsumerOAuthErrors() {
+// oauthErrorMarkers are substrings whose presence in a consumer log
+// indicates the consumer SA is missing the system:auth-delegator
+// ClusterRoleBinding, causing every pushed event callback to be
+// rejected with 401.
+var oauthErrorMarkers = []string{
+	"OAuth token validation failed",
+	"tokenreviews",
+}
+
+// FindOAuthError returns the first OAuth/TokenReview error marker found
+// in logContent, or "" if none is present. It is a pure function so it
+// can be unit-tested without a cluster.
+func FindOAuthError(logContent string) string {
+	for _, m := range oauthErrorMarkers {
+		if strings.Contains(logContent, m) {
+			return m
+		}
+	}
+	return ""
+}
+
+// CheckConsumerOAuthErrors reads the consumer container log and returns
+// an error if it contains OAuth/TokenReview permission failures. Use it
+// as an assertion: Expect(event.CheckConsumerOAuthErrors()).To(Succeed()).
+func CheckConsumerOAuthErrors() error {
+	if !Secured() {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	tailLines := int64(200)
@@ -538,21 +561,18 @@ func checkConsumerOAuthErrors() {
 		GetLogs(ConsumerPodName, &opts).Stream(ctx)
 	if err != nil {
 		logrus.Warnf("OAuth error check: could not read consumer logs: %v", err)
-		return
+		return nil // cannot read logs — do not block the test
 	}
 	defer stream.Close()
 	content, err := io.ReadAll(stream)
 	if err != nil {
 		logrus.Warnf("OAuth error check: could not read consumer log stream: %v", err)
-		return
+		return nil
 	}
-	log := string(content)
-	for _, marker := range []string{"OAuth token validation failed", "tokenreviews", "auth-delegator"} {
-		if strings.Contains(log, marker) {
-			logrus.Errorf("OAuth error check: consumer log contains %q — the consumer SA likely lacks the system:auth-delegator ClusterRoleBinding", marker)
-			return
-		}
+	if marker := FindOAuthError(string(content)); marker != "" {
+		return fmt.Errorf("consumer log contains %q — the consumer SA likely lacks the system:auth-delegator ClusterRoleBinding", marker)
 	}
+	return nil
 }
 
 // DumpPushEventDeliveryDiagnostics logs consumer and cloud-event-proxy container
@@ -562,7 +582,9 @@ func checkConsumerOAuthErrors() {
 func DumpPushEventDeliveryDiagnostics(publisherPod *corev1.Pod) {
 	logrus.Errorf("=== Push event delivery diagnostics (consumer) ===")
 	dumpConsumerDiagnostics()
-	checkConsumerOAuthErrors()
+	if err := CheckConsumerOAuthErrors(); err != nil {
+		logrus.Errorf("OAuth error check: %v", err)
+	}
 
 	if publisherPod == nil {
 		logrus.Errorf("Publisher diagnostics: publisherPod is nil, skipping")
