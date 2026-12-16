@@ -277,7 +277,212 @@ func ProvisionSecuredCerts(nodeNameFull string) error {
 	}
 
 	logrus.Info("Provisioned secured consumer certificates and publisher client identity")
+
+	// Wait for the operator to fold the test CA into the publisher's trust
+	// bundle and for cloud-event-proxy to reload it. The operator watches
+	// ptp-event-publisher-client-ca (SetupWithManager line 781, 793) and
+	// triggers syncEventCABundle. CEP live-reloads mounted CA files
+	// (docs/secure-event-api.md:67). The kubelet ConfigMap volume sync
+	// adds ~60s latency.
+	if err := waitForPublisherTrust(pki.caCertPEM, nodeNameFull); err != nil {
+		return fmt.Errorf("publisher did not trust consumer CA: %w", err)
+	}
+
 	return nil
+}
+
+// waitForPublisherTrust polls until the operator-owned CA bundle includes
+// the test CA and the publisher's TLS handshake accepts the consumer's
+// client certificate (proving the bundle was reloaded by cloud-event-proxy).
+func waitForPublisherTrust(testCAPEM []byte, nodeNameFull string) error {
+	ctx := context.TODO()
+	testCAStr := strings.TrimSpace(string(testCAPEM))
+	deadline := time.Now().Add(3 * time.Minute)
+
+	// Phase 1: poll the operator-owned bundle ConfigMap until it contains our CA.
+	logrus.Info("Waiting for operator to fold test CA into publisher trust bundle")
+	bundleReady := false
+	for time.Now().Before(deadline) {
+		cm, err := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Get(ctx, publisherCABundleCM, metav1.GetOptions{})
+		if err == nil && strings.Contains(cm.Data["ca-bundle.crt"], testCAStr) {
+			logrus.Info("Publisher CA bundle contains test consumer CA")
+			bundleReady = true
+			break
+		}
+		time.Sleep(5 * time.Second)
+	}
+	if !bundleReady {
+		return fmt.Errorf("operator did not fold test CA into %s within 3 minutes; check operator reconciliation of %s",
+			publisherCABundleCM, publisherClientCAConfigMap)
+	}
+
+	// Phase 2: probe the publisher's mTLS endpoint with the consumer's
+	// client certificate to verify cloud-event-proxy has reloaded the
+	// updated CA bundle. The kubelet ConfigMap volume sync (~60s) and
+	// CEP reload happen asynchronously, so we poll with a real mTLS
+	// handshake until the publisher accepts the consumer's client cert
+	// or the deadline expires. The event-consumer retries failed
+	// subscriptions every 30s (main.go runEventLoop), so a probe
+	// before or after the consumer pod is created is acceptable.
+	return probePublisherMTLS(nodeNameFull, deadline)
+}
+
+const trustProbePodName = "trust-probe"
+const trustProbeContainerName = "probe"
+
+// probePublisherMTLS creates a short-lived pod in the consumer namespace
+// that mounts the same client certificate, CA bundle, and projected
+// ServiceAccount token as the consumer. It curls the publisher's
+// subscriptions endpoint every 5s until the TLS handshake succeeds
+// (any HTTP status) or the deadline expires. The pod is deleted on
+// return regardless of outcome.
+func probePublisherMTLS(nodeNameFull string, deadline time.Time) error {
+	ctx := context.TODO()
+
+	probeImage, err := GetCloudEventProxyImageFromPod()
+	if err != nil {
+		return fmt.Errorf("get image for trust probe pod: %w", err)
+	}
+
+	tokenExpiry := int64(600)
+	rootUser := pointer.Int64(0)
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      trustProbePodName,
+			Namespace: ConsumerNamespace,
+			Labels:    map[string]string{testOwnerLabel: testOwnerValue},
+		},
+		Spec: corev1.PodSpec{
+			ServiceAccountName: ConsumerSaName,
+			RestartPolicy:      corev1.RestartPolicyNever,
+			Volumes: []corev1.Volume{
+				{Name: "client-certs", VolumeSource: corev1.VolumeSource{
+					Secret: &corev1.SecretVolumeSource{SecretName: consumerClientCertsSecret}}},
+				{Name: "ca-bundle", VolumeSource: corev1.VolumeSource{
+					Secret: &corev1.SecretVolumeSource{SecretName: consumerCABundleSecret}}},
+				{Name: "event-api-token", VolumeSource: corev1.VolumeSource{
+					Projected: &corev1.ProjectedVolumeSource{
+						Sources: []corev1.VolumeProjection{{
+							ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+								Audience:          "https://kubernetes.default.svc",
+								ExpirationSeconds: &tokenExpiry,
+								Path:              "token",
+							},
+						}},
+					}}},
+			},
+			Containers: []corev1.Container{{
+				Name:    trustProbeContainerName,
+				Image:   probeImage,
+				Command: []string{"sleep", "300"},
+				SecurityContext: &corev1.SecurityContext{
+					Privileged: pointer.Bool(true),
+					RunAsUser:  rootUser,
+				},
+				VolumeMounts: []corev1.VolumeMount{
+					{Name: "client-certs", MountPath: "/certs/client", ReadOnly: true},
+					{Name: "ca-bundle", MountPath: "/certs/ca", ReadOnly: true},
+					{Name: "event-api-token", MountPath: "/var/run/event-api-token", ReadOnly: true},
+				},
+			}},
+		},
+	}
+
+	podInstance, err := client.Client.CoreV1().Pods(ConsumerNamespace).Create(ctx, pod, metav1.CreateOptions{})
+	if err != nil {
+		return fmt.Errorf("create trust probe pod: %w", err)
+	}
+	defer func() {
+		if delErr := client.Client.CoreV1().Pods(ConsumerNamespace).Delete(ctx, trustProbePodName, metav1.DeleteOptions{}); delErr != nil {
+			logrus.Warnf("failed to delete trust probe pod: %v", delErr)
+		}
+	}()
+
+	logrus.Infof("Waiting for trust probe pod %s/%s to be ready", ConsumerNamespace, trustProbePodName)
+	if err := pods.WaitForCondition(client.Client, podInstance, corev1.ContainersReady, corev1.ConditionTrue, 2*time.Minute); err != nil {
+		return fmt.Errorf("trust probe pod not ready: %w", err)
+	}
+
+	publisherURL := publisherSubscriptionsURL(nodeNameFull)
+	logrus.Infof("Probing publisher mTLS endpoint: %s", publisherURL)
+
+	var lastStderr string
+	var lastExecErr error
+	for time.Now().Before(deadline) {
+		cmd := trustProbeCurlCmd(publisherURL)
+		stdout, stderr, execErr := pods.ExecCommand(client.Client, false, podInstance, trustProbeContainerName, cmd)
+		stderrStr := stderr.String()
+
+		if execErr == nil {
+			logrus.Infof("Publisher mTLS probe succeeded (HTTP %s); trust bundle reloaded",
+				strings.TrimSpace(stdout.String()))
+			return nil
+		}
+
+		if IsTLSTrustError(stderrStr) {
+			logrus.Infof("Publisher CA bundle not yet reloaded by CEP (expected): %s",
+				strings.TrimSpace(stderrStr))
+		} else {
+			logrus.Warnf("mTLS probe error (retrying): %v (stderr: %s)",
+				execErr, strings.TrimSpace(stderrStr))
+		}
+
+		lastStderr = stderrStr
+		lastExecErr = execErr
+		time.Sleep(5 * time.Second)
+	}
+
+	return fmt.Errorf("publisher mTLS probe timed out; publisher did not accept consumer "+
+		"client cert within deadline; last curl stderr: %s, last error: %v",
+		strings.TrimSpace(lastStderr), lastExecErr)
+}
+
+// publisherSubscriptionsURL returns the HTTPS URL for the publisher's
+// subscriptions endpoint on the given node.
+func publisherSubscriptionsURL(nodeNameFull string) string {
+	nodeName := nodeNameFull
+	if strings.Contains(nodeNameFull, ".") {
+		nodeName = strings.SplitN(nodeNameFull, ".", 2)[0]
+	}
+	return fmt.Sprintf("https://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043"+
+		"/api/ocloudNotifications/v2/subscriptions",
+		nodeName, ProducerNamespace)
+}
+
+// trustProbeCurlCmd builds a curl command that probes the publisher's
+// mTLS endpoint using the consumer's client certificate, the CA bundle
+// for server verification, and a projected ServiceAccount bearer token.
+func trustProbeCurlCmd(publisherURL string) []string {
+	return []string{"sh", "-c",
+		"curl -sS --max-time 10" +
+			" --cert /certs/client/tls.crt" +
+			" --key /certs/client/tls.key" +
+			" --cacert /certs/ca/ca-bundle.crt" +
+			" -H \"Authorization: Bearer $(cat /var/run/event-api-token/token)\"" +
+			" -o /dev/null -w \"%{http_code}\"" +
+			" " + publisherURL}
+}
+
+// IsTLSTrustError returns true when curl stderr indicates that the TLS
+// handshake failed because the server does not yet trust the client's
+// certificate authority. This is the expected transient state while
+// cloud-event-proxy has not yet reloaded the updated CA bundle from
+// the kubelet-synced ConfigMap volume.
+func IsTLSTrustError(curlStderr string) bool {
+	lower := strings.ToLower(curlStderr)
+	trustIndicators := []string{
+		"unknown ca",
+		"unknown certificate authority",
+		"certificate verify failed",
+		"unable to get local issuer certificate",
+		"ssl certificate problem",
+	}
+	for _, indicator := range trustIndicators {
+		if strings.Contains(lower, indicator) {
+			return true
+		}
+	}
+	return false
 }
 
 // getPublisherCABundle reads the operator-managed CA bundle ConfigMap.

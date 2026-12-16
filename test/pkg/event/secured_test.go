@@ -100,6 +100,137 @@ func TestUnauthenticatedProbeCurlArgs(t *testing.T) {
 	}
 }
 
+func TestIsTLSTrustError(t *testing.T) {
+	tests := []struct {
+		name     string
+		stderr   string
+		expected bool
+	}{
+		{
+			name:     "tlsv1 alert unknown ca (OpenSSL)",
+			stderr:   "curl: (35) error:14094418:SSL routines:ssl3_read_bytes:tlsv1 alert unknown ca",
+			expected: true,
+		},
+		{
+			name:     "tls: unknown certificate authority (Go TLS / CI log)",
+			stderr:   "remote error: tls: unknown certificate authority",
+			expected: true,
+		},
+		{
+			name:     "certificate verify failed",
+			stderr:   "curl: (60) SSL certificate problem: certificate verify failed",
+			expected: true,
+		},
+		{
+			name:     "unable to get local issuer certificate",
+			stderr:   "curl: (60) SSL certificate problem: unable to get local issuer certificate",
+			expected: true,
+		},
+		{
+			name:     "ssl certificate problem generic",
+			stderr:   "curl: (60) SSL certificate problem: self signed certificate in certificate chain",
+			expected: true,
+		},
+		{
+			name:     "connection refused (not a trust error)",
+			stderr:   "curl: (7) Failed to connect to host port 9043: Connection refused",
+			expected: false,
+		},
+		{
+			name:     "timeout (not a trust error)",
+			stderr:   "curl: (28) Operation timed out after 10001 milliseconds",
+			expected: false,
+		},
+		{
+			name:     "empty stderr",
+			stderr:   "",
+			expected: false,
+		},
+		{
+			name:     "DNS resolution failure",
+			stderr:   "curl: (6) Could not resolve host: publisher.openshift-ptp.svc.cluster.local",
+			expected: false,
+		},
+		{
+			name:     "certificate required (different scenario, not a trust error)",
+			stderr:   "curl: (56) OpenSSL SSL_read: tlsv13 alert certificate required",
+			expected: false,
+		},
+		{
+			name:     "connection reset",
+			stderr:   "curl: (56) Recv failure: Connection reset by peer",
+			expected: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := IsTLSTrustError(tc.stderr)
+			if got != tc.expected {
+				t.Errorf("IsTLSTrustError(%q) = %v, want %v", tc.stderr, got, tc.expected)
+			}
+		})
+	}
+}
+
+func TestPublisherSubscriptionsURL(t *testing.T) {
+	tests := []struct {
+		name     string
+		nodeName string
+		wantSvc  string
+	}{
+		{
+			name:     "simple node name",
+			nodeName: "worker",
+			wantSvc:  "ptp-event-publisher-service-worker",
+		},
+		{
+			name:     "FQDN node name (dots stripped)",
+			nodeName: "master2.example.com",
+			wantSvc:  "ptp-event-publisher-service-master2",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := publisherSubscriptionsURL(tc.nodeName)
+			if !strings.Contains(got, tc.wantSvc) {
+				t.Errorf("publisherSubscriptionsURL(%q) = %q, should contain service %q",
+					tc.nodeName, got, tc.wantSvc)
+			}
+			if !strings.HasSuffix(got, "/api/ocloudNotifications/v2/subscriptions") {
+				t.Errorf("publisherSubscriptionsURL(%q) = %q, should end with subscriptions path",
+					tc.nodeName, got)
+			}
+			if !strings.HasPrefix(got, "https://") {
+				t.Errorf("publisherSubscriptionsURL(%q) = %q, should use https",
+					tc.nodeName, got)
+			}
+		})
+	}
+}
+
+func TestTrustProbeCurlCmd(t *testing.T) {
+	url := "https://publisher.openshift-ptp.svc.cluster.local:9043/api/ocloudNotifications/v2/subscriptions"
+	cmd := trustProbeCurlCmd(url)
+	if len(cmd) != 3 || cmd[0] != "sh" || cmd[1] != "-c" {
+		t.Fatalf("expected [sh -c <script>], got %v", cmd)
+	}
+	script := cmd[2]
+	for _, want := range []string{
+		"-sS",
+		"--cert /certs/client/tls.crt",
+		"--key /certs/client/tls.key",
+		"--cacert /certs/ca/ca-bundle.crt",
+		"Bearer",
+		url,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("curl script missing %q in: %s", want, script)
+		}
+	}
+}
+
 func TestClassifyUnauthResponse(t *testing.T) {
 	tests := []struct {
 		name       string
