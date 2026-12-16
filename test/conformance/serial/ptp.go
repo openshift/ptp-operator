@@ -1710,12 +1710,13 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 			// on the cloud-event-proxy publisher. Subscription creation,
 			// CurrentState retrieval, and authenticated callback delivery are
 			// covered by the plaintext event delivery test above when
-			// SECURED=true (CreateConsumerApp deploys with TLS automatically).
-			// This context adds an explicit unauthenticated-rejection check.
+			// ENABLE_EVENT_AUTH=true (CreateConsumerApp deploys with TLS
+			// automatically). This context adds an explicit
+			// unauthenticated-rejection check.
 			Context("Secured event API verification", func() {
 				BeforeEach(func() {
 					if !event.Secured() {
-						Skip("SECURED is not set; secured event tests require SECURED=true")
+						Skip("ENABLE_EVENT_AUTH is not set; secured event tests require ENABLE_EVENT_AUTH=true")
 					}
 					if ptphelper.PtpEventEnabled() != 2 {
 						Skip("Secured event tests require Event API v2")

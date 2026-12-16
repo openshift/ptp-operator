@@ -471,11 +471,10 @@ if [[ "$RUN_PHASE" == "all" || "$RUN_PHASE" == "deploy" ]]; then
     step "Patching ptpoperatorconfig for event publishing"
     run_quiet_with_log_dump_on_failure "retry-patch-ptpoperatorconfig" ./retry.sh 60 5 kubectl patch ptpoperatorconfig default -nopenshift-ptp --type=merge --patch '{"spec": {"ptpEventConfig": {"enableEventPublisher": true, "transportHost": "http://ptp-event-publisher-service-NODE_NAME.openshift-ptp.svc.cluster.local:9043", "storageType": "local-sc"}, "daemonNodeSelector": {"node-role.kubernetes.io/worker": ""}}}'
 
-    # When SECURED=true, enable mTLS + TokenReview on the event publisher
-    # and provision the TLS certificates required by Kind (no Service CA).
-    # The operator reads the runtime env var ENABLE_EVENT_AUTH; the
-    # Makefile maps the deployment switch SECURED to it.
-    if [[ "${SECURED:-false}" == "true" ]]; then
+    # When ENABLE_EVENT_AUTH=true, enable mTLS + TokenReview on the event
+    # publisher and provision the TLS certificates required by Kind (no
+    # Service CA). The operator reads this same env var at runtime.
+    if [[ "${ENABLE_EVENT_AUTH:-false}" == "true" ]]; then
       step "Enabling secured event API (ENABLE_EVENT_AUTH=true)"
       run_quiet_with_log_dump_on_failure "set-enable-event-auth" \
         kubectl set env deployment/ptp-operator -n openshift-ptp ENABLE_EVENT_AUTH=true
@@ -495,11 +494,11 @@ if [[ "$RUN_PHASE" == "all" || "$RUN_PHASE" == "deploy" ]]; then
       exit 1
     fi
 
-    # For SECURED mode on Kind, provision publisher serving certificates
+    # For secured mode on Kind, provision publisher serving certificates
     # and the trust bundle that cert-manager / Service CA would handle on
     # OpenShift. This must run after the DaemonSet is up so the per-node
     # Services exist.
-    if [[ "${SECURED:-false}" == "true" ]]; then
+    if [[ "${ENABLE_EVENT_AUTH:-false}" == "true" ]]; then
       step "Provisioning event auth certificates for Kind"
       run_quiet_with_log_dump_on_failure "provision-event-certs" \
         bash ./provision-event-certs.sh

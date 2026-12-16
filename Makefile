@@ -11,13 +11,10 @@ endif
 # - use environment variables to overwrite this value (e.g export VERSION=0.0.2)
 VERSION ?= 5.1
 
-# SECURED is the deployment switch for mTLS and TokenReview.
-# Preserve ENABLE_EVENT_AUTH for existing callers that omit SECURED.
-ifneq ($(origin SECURED),undefined)
-override ENABLE_EVENT_AUTH := $(if $(filter true,$(SECURED)),true,false)
-else
+# ENABLE_EVENT_AUTH toggles mTLS + TokenReview on the event publisher.
+# Plain `make deploy` keeps events unsecured; `make deploy-secured` or
+# `make deploy ENABLE_EVENT_AUTH=true` turns authentication on.
 ENABLE_EVENT_AUTH ?= false
-endif
 
 # CHANNELS define the bundle channels used in the bundle.
 # Add a new line here if you would like to change its default config. (E.g CHANNELS = "preview,fast,stable")
@@ -213,7 +210,7 @@ endif
 	$(call kustomize_build,custom) | $(call APPLY_CMD,deploy-custom)
 
 deploy-secured: ## Deploy with mTLS and TokenReview enabled on the event publisher.
-	$(MAKE) deploy SECURED=true
+	$(MAKE) deploy ENABLE_EVENT_AUTH=true
 
 undeploy: ## Undeploy controller from the K8s cluster specified in ~/.kube/config. Set FREE_RUN=1 to render to FREE_RUN_DIR instead of deleting.
 ifeq ($(FREE_RUN),1)

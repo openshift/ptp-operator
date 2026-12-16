@@ -27,10 +27,10 @@ import (
 )
 
 // Secured reports whether the PTP event tests should exercise the
-// secured (mTLS + bearer-token) event API. Set SECURED=true to enable;
-// unset or false preserves plaintext behaviour.
+// secured (mTLS + bearer-token) event API. Set ENABLE_EVENT_AUTH=true
+// to enable; unset or false preserves plaintext behaviour.
 func Secured() bool {
-	v, _ := strconv.ParseBool(os.Getenv("SECURED"))
+	v, _ := strconv.ParseBool(os.Getenv("ENABLE_EVENT_AUTH"))
 	return v
 }
 

@@ -1,11 +1,11 @@
 # CEPv2 secure event deployment
 
 The initial upstream merge and release 5.1 default to unsecured event APIs.
-Use `SECURED=true` to enable full mTLS and bearer-token authentication through
-TokenReview. The Makefile renders the corresponding operator environment setting.
+Use `ENABLE_EVENT_AUTH=true` to enable full mTLS and bearer-token authentication
+through TokenReview.
 
 ```sh
-make deploy SECURED=true \
+make deploy ENABLE_EVENT_AUTH=true \
   IMG=quay.io/your-account/ptp-operator:dev \
   LINUXPTP_DAEMON_IMAGE=quay.io/your-account/linuxptp-daemon:dev \
   SIDECAR_EVENT_IMAGE=quay.io/your-account/cloud-event-proxy:dev

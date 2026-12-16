@@ -253,9 +253,9 @@ func CreateConsumerAppWithSidecar(nodeNameFull string) (err error) {
 }
 
 // CreateConsumerApp deploys the standalone CEPv2 event consumer. When
-// SECURED=true the consumer is deployed with mTLS volumes, auth config,
-// and a projected ServiceAccount token so it communicates with the
-// publisher over HTTPS.
+// ENABLE_EVENT_AUTH=true the consumer is deployed with mTLS volumes,
+// auth config, and a projected ServiceAccount token so it communicates
+// with the publisher over HTTPS.
 func CreateConsumerApp(nodeNameFull string) (err error) {
 	if Secured() {
 		return createSecuredConsumerApp(nodeNameFull)
