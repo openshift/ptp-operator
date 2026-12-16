@@ -723,6 +723,12 @@ func DeleteConsumerNamespace() error {
 	if err != nil {
 		return fmt.Errorf("could not delete namespace=%s, err=%s", ConsumerNamespace, err)
 	}
+	// Wait for the namespace to fully disappear so the next test does
+	// not hit "unable to create new content in namespace ... because it
+	// is being terminated".
+	if waitErr := namespaces.WaitForDeletion(client.Client, ConsumerNamespace, sidecarNamespaceDeleteTimeout); waitErr != nil {
+		logrus.Warnf("namespace %s still terminating after %s: %v", ConsumerNamespace, sidecarNamespaceDeleteTimeout, waitErr)
+	}
 	return nil
 }
 
@@ -815,7 +821,10 @@ func MonitorPodLogsRegexSince(ctx context.Context, since time.Time) (term chan b
 func preparePodLogsRegexMonitor(ctx context.Context, opts corev1.PodLogOptions, minEventTime time.Time) (term chan bool, start chan struct{}, err error) {
 	namespace := ConsumerNamespace
 	podName := ConsumerPodName
-	regex := `received event ({.*})`
+	// The event-consumer binary (redhat-cne/event-consumer) logs
+	// "received event <id>: <json>", while the old cloud-event-proxy
+	// examples/consumer logged "received event <json>". Match both.
+	regex := `received event (?:\S+: )?({.*})`
 	podLogRequest := testclient.Client.CoreV1().Pods(namespace).GetLogs(podName, &opts)
 	stream, err := podLogRequest.Stream(ctx)
 	if err != nil {
@@ -921,7 +930,7 @@ func LatestInitialEvent(eventType string, timeout time.Duration) (exports.Stored
 
 	tailLines := int64(5000)
 	opts := corev1.PodLogOptions{Container: containerName, TailLines: &tailLines}
-	r := regexp.MustCompile(`(?:Got CurrentState: |received event )({.*})`)
+	r := regexp.MustCompile(`(?:Got CurrentState: |received event (?:\S+: )?)({.*})`)
 
 	for {
 		latest, found, err := latestEventFromLogs(ctx, namespace, podName, &opts, r, eventType)
@@ -987,7 +996,7 @@ func ConsumerHasEvent(eventType string, timeout time.Duration) (bool, error) {
 	defer cancel()
 	tailLines := int64(5000)
 	opts := corev1.PodLogOptions{Container: ConsumerContainerName, TailLines: &tailLines}
-	r := regexp.MustCompile(`(?:Got CurrentState: |received event )({.*})`)
+	r := regexp.MustCompile(`(?:Got CurrentState: |received event (?:\S+: )?)({.*})`)
 	for {
 		_, found, err := latestEventFromLogs(ctx, ConsumerNamespace, ConsumerPodName, &opts, r, eventType)
 		if err != nil {
@@ -1049,7 +1058,7 @@ func PushInitialEvents(eventTypes []string, timeout time.Duration) (missing []st
 	namespace := ConsumerNamespace
 	podName := ConsumerPodName
 	containerName := ConsumerContainerName
-	regex := `(?:Got CurrentState: |received event )({.*})`
+	regex := `(?:Got CurrentState: |received event (?:\S+: )?)({.*})`
 
 	pending := make(map[string]bool, len(eventTypes))
 	for _, t := range eventTypes {

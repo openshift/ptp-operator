@@ -380,6 +380,18 @@ func createSecuredConsumerApp(nodeNameFull string) error {
 		return err
 	}
 
+	// If a previous cleanup left the namespace in Terminating state,
+	// wait for it to disappear before proceeding.
+	if namespaces.IsPresent(ConsumerNamespace, client.Client) {
+		ns, nsErr := client.Client.CoreV1().Namespaces().Get(context.TODO(), ConsumerNamespace, metav1.GetOptions{})
+		if nsErr == nil && ns.Status.Phase == corev1.NamespaceTerminating {
+			logrus.Infof("Namespace %s is Terminating; waiting for deletion", ConsumerNamespace)
+			if err := namespaces.WaitForDeletion(client.Client, ConsumerNamespace, sidecarNamespaceDeleteTimeout); err != nil {
+				return fmt.Errorf("namespace %s still terminating: %w", ConsumerNamespace, err)
+			}
+		}
+	}
+
 	// If the namespace already exists (e.g. cloud-events created by another
 	// component), delete only test-labelled resources — do not delete the
 	// namespace itself. Track whether we created it so cleanup knows.
