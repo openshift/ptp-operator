@@ -31,10 +31,16 @@ type PublisherAPI struct {
 }
 
 func NewPublisherAPI(pod *corev1.Pod) *PublisherAPI {
+	// In secured mode, non-health endpoints require mTLS + bearer token.
+	// Only the cloud-event-proxy container has the client cert and token
+	// mounts, so exec there. In plain mode the daemon container is used
+	// because it always has curl.
+	container := pkg.PtpContainerName
+	if Secured() {
+		container = pkg.EventProxyContainerName
+	}
 	return &PublisherAPI{exec: func(command []string) (string, error) {
-		// Containers share the pod network. The daemon image supplies curl,
-		// including when the proxy itself uses a minimal runtime image.
-		stdout, stderr, err := pods.ExecCommand(client.Client, false, pod, pkg.PtpContainerName, command)
+		stdout, stderr, err := pods.ExecCommand(client.Client, false, pod, container, command)
 		if err != nil {
 			return "", fmt.Errorf("%w (stderr: %s)", err, stderr.String())
 		}
@@ -49,12 +55,25 @@ func (a *PublisherAPI) Request(ctx context.Context, method, route string) (int, 
 		return 0, nil, err
 	}
 	url := CepLocalURL("/" + route)
-	command := []string{"curl", "--silent", "--show-error", "--connect-timeout", "5", "--max-time", "10",
-		"--request", method, "--write-out", "\n%{http_code}"}
 	if Secured() {
-		command = append(command, "-k")
+		// Protected endpoints require mTLS + bearer token; the token
+		// must be read at runtime via shell expansion (sh -c).
+		shellCmd := fmt.Sprintf(
+			"curl --silent --show-error --connect-timeout 5 --max-time 10"+
+				" --request %s --write-out '\\n%%{http_code}' -k"+
+				" --cert /etc/cloud-event-proxy/client-certs/tls.crt"+
+				" --key /etc/cloud-event-proxy/client-certs/tls.key"+
+				" -H \"Authorization: Bearer $(cat /var/run/event-api-token/token)\""+
+				" %s", method, url)
+		command := []string{"sh", "-c", shellCmd}
+		output, err := a.exec(command)
+		if err != nil {
+			return 0, nil, fmt.Errorf("%s %s: %w", method, url, err)
+		}
+		return parseHTTPResponse(output)
 	}
-	command = append(command, url)
+	command := []string{"curl", "--silent", "--show-error", "--connect-timeout", "5", "--max-time", "10",
+		"--request", method, "--write-out", "\n%{http_code}", url}
 	output, err := a.exec(command)
 	if err != nil {
 		return 0, nil, fmt.Errorf("%s %s: %w", method, url, err)

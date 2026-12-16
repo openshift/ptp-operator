@@ -72,9 +72,25 @@ func CepLocalURL(path string) string {
 
 // CepLocalCurlArgs returns a curl command-line suitable for exec'ing
 // inside the cloud-event-proxy container to reach a localhost endpoint.
-// In secured mode it uses HTTPS with -k (the serving cert is issued for
-// the Service DNS name, not 127.0.0.1, so strict verification fails).
+// In secured mode it uses HTTPS with -k (the serving cert is for the
+// Service DNS name, not 127.0.0.1, so strict hostname verification
+// cannot pass on loopback — -k is acceptable because we are inside the
+// same pod and there is no MITM risk). The /health path is auth-exempt
+// per the auth-config template (bindata/linuxptp/auth-config.yaml:
+// "Only exact GET health is exempt"); every other path requires the
+// daemon's mounted mTLS client cert and ServiceAccount bearer token.
 func CepLocalCurlArgs(path string) []string {
+	if Secured() && path != "/health" {
+		// Non-health endpoints require mTLS + bearer token. The token
+		// file must be read at runtime via shell expansion, so wrap the
+		// entire curl in sh -c.
+		return []string{"sh", "-c",
+			"curl -s --max-time 5 -k" +
+				" --cert /etc/cloud-event-proxy/client-certs/tls.crt" +
+				" --key /etc/cloud-event-proxy/client-certs/tls.key" +
+				" -H \"Authorization: Bearer $(cat /var/run/event-api-token/token)\"" +
+				" " + CepLocalURL(path)}
+	}
 	args := []string{"curl", "-s", "--max-time", "5"}
 	if Secured() {
 		args = append(args, "-k")
