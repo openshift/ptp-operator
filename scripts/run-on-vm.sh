@@ -10,6 +10,9 @@ RUN_PHASE="all"
 REGISTRY_IP=""
 TARBALL=""
 KEEP_TMP=true
+# Deploy the cluster + operator + daemon but skip the Ginkgo suite, for flows
+# that drive their own workload against the deployed cluster (e.g. profiling).
+NO_TESTS=false
 
 while [[ "${1:-}" == --* ]]; do
     case "$1" in
@@ -19,6 +22,7 @@ while [[ "${1:-}" == --* ]]; do
         --images)  RUN_PHASE="images"; shift ;;
         --deploy)  RUN_PHASE="deploy"; REGISTRY_IP="$2"; shift 2 ;;
         --load)    RUN_PHASE="load"; TARBALL="$2"; shift 2 ;;
+        --no-tests) NO_TESTS=true; shift ;;
         --clean-tmp) KEEP_TMP=false; shift ;;
         *) echo "Unknown flag: $1"; exit 1 ;;
     esac
@@ -485,9 +489,13 @@ if [[ "$RUN_PHASE" == "all" || "$RUN_PHASE" == "deploy" ]]; then
     step "Listing openshift-ptp pods"
     run_ind kubectl get pods -n openshift-ptp -o wide
 
-    ./run-tests.sh --kind serial --mode "$TEST_MODES" \
-      --linuxptp-daemon-image "$IMG_PREFIX:lptpd" \
-      --must-gather-image "$IMG_PREFIX:ptpmg" \
-      --debug-image "$IMG_PREFIX:debug"
+    if [[ "$NO_TESTS" == true ]]; then
+        step "Skipping Ginkgo suite (--no-tests): cluster deployed and ready"
+    else
+        ./run-tests.sh --kind serial --mode "$TEST_MODES" \
+          --linuxptp-daemon-image "$IMG_PREFIX:lptpd" \
+          --must-gather-image "$IMG_PREFIX:ptpmg" \
+          --debug-image "$IMG_PREFIX:debug"
+    fi
 
 fi
