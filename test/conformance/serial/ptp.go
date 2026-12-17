@@ -1726,6 +1726,19 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 
 					By("Checking consumer logs for OAuth/TokenReview errors")
 					Expect(event.CheckConsumerOAuthErrors()).To(Succeed())
+
+					// Independent CurrentState check: perform an actual
+					// HTTPS GET of the publisher's CurrentState endpoint
+					// from the consumer pod with its mTLS client certs.
+					// This proves the CurrentState path works independently
+					// of push delivery — a working push with failing
+					// CurrentState fails only this assertion.
+					By("Verifying CurrentState via an actual HTTPS GET of the publisher endpoint")
+					Expect(event.VerifyCurrentStateGET(
+						fullConfig.DiscoveredClockUnderTestPod,
+						"cluster/node/"+fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName+"/sync/sync-status/sync-state",
+						string(ptpEvent.SyncStateChange),
+					)).To(Succeed(), "CurrentState HTTPS GET failed independently of push delivery")
 				}
 			})
 
@@ -1804,8 +1817,9 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				api := event.NewPublisherAPI(publisherPod)
 				consumerCleanup, deployErr := event.DeployConsumer(nodeName)
 				DeferCleanup(func() error {
-					Expect(event.ResetSubscriptions(context.Background(), api, nodeName)).To(Succeed())
-					return consumerCleanup()
+					resetErr := event.ResetSubscriptions(context.Background(), api, nodeName)
+					cleanupErr := consumerCleanup()
+					return errors.Join(resetErr, cleanupErr)
 				})
 
 				By("Starting with an empty subscription store and deploying the consumer")
@@ -2960,7 +2974,13 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				// The GNSS source is reported through the event consumer. Deploy it
 				// when this spec runs in isolation so a missing fixture does not
 				// skip the restart verification; only an absent GNSS source should.
-				if !event.ConsumerExists() {
+				// In secured mode, verify an existing consumer is test-owned
+				// (correct namespace + test-owner label); if not, redeploy.
+				needsDeploy := !event.ConsumerExists()
+				if !needsDeploy && event.Secured() {
+					needsDeploy = !event.ConsumerIsTestOwned()
+				}
+				if needsDeploy {
 					apiVersion := ptphelper.PtpEventEnabled()
 					if apiVersion == 0 {
 						Skip("PTP events are not enabled; cannot verify the GNSS event source")
@@ -6678,24 +6698,25 @@ func setupOsClockSyncStateEvents(nodeName string) osClockEventContext {
 	event.InitPubSub()
 	const incomingEventsBuffer = 100
 	ch, subscriberID := event.PubSub.Subscribe(string(ptpEvent.OsClockSyncStateChange), incomingEventsBuffer)
+	// Register subscription cleanup immediately so a Fail or panic
+	// during MonitorPodLogsRegex does not leak the subscription.
+	DeferCleanup(func() {
+		event.PubSub.Unsubscribe(string(ptpEvent.OsClockSyncStateChange), subscriberID)
+		event.PubSub.Close()
+	})
 	termMonitor, monErr := event.MonitorPodLogsRegex(context.Background())
 	if monErr != nil {
 		if event.Secured() {
 			Fail(fmt.Sprintf("Could not start event monitoring in secured mode (consumer is mandatory): %v", monErr))
 		}
 		logrus.Warnf("Could not start event monitoring: %s; skipping OsClockSyncStateChange checks", monErr)
-		event.PubSub.Unsubscribe(string(ptpEvent.OsClockSyncStateChange), subscriberID)
-		event.PubSub.Close()
 		return ctx
 	}
 	ctx.ch = ch
 	ctx.available = true
-	// Override DeferCleanup with the full cleanup chain (LIFO: monitor
-	// cleanup runs before the earlier consumer cleanup).
+	// LIFO: monitor cleanup runs before subscription cleanup above.
 	DeferCleanup(func() {
 		stopMonitor(termMonitor)
-		event.PubSub.Unsubscribe(string(ptpEvent.OsClockSyncStateChange), subscriberID)
-		event.PubSub.Close()
 	})
 	return ctx
 }
@@ -6798,8 +6819,13 @@ func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replay
 	}
 	event.InitPubSub()
 	var eventCleanup func()
-	// Subscribe first, then start the log monitor before seeding initial state.
+	// Subscribe first, then register cleanup immediately so a Fail
+	// during MonitorPodLogsRegex does not leak subscriptions.
 	ctx.subs, eventCleanup = event.SubscribeToGMChangeEvents(100, false, 0)
+	DeferCleanup(func() {
+		eventCleanup()
+		event.PubSub.Close()
+	})
 	termMonitor, monErr := event.MonitorPodLogsRegex(monitorCtx)
 	if monErr != nil {
 		if event.Secured() {
@@ -6820,13 +6846,11 @@ func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replay
 			logrus.Warnf("PushInitialEvents: timed out waiting for topics: %v", missing)
 		}
 	}
-	// Additional cleanup (LIFO: runs before the earlier consumer DeferCleanup).
+	// LIFO: monitor cleanup runs before subscription cleanup above.
 	DeferCleanup(func() {
 		if termMonitor != nil {
 			stopMonitor(termMonitor)
 		}
-		eventCleanup()
-		event.PubSub.Close()
 	})
 	return ctx
 }

@@ -8,6 +8,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	k8stesting "k8s.io/client-go/testing"
+
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 func TestIsCertificateRejection(t *testing.T) {
@@ -172,6 +177,54 @@ func TestIsTLSTrustError(t *testing.T) {
 			got := IsTLSTrustError(tc.stderr)
 			if got != tc.expected {
 				t.Errorf("IsTLSTrustError(%q) = %v, want %v", tc.stderr, got, tc.expected)
+			}
+		})
+	}
+}
+
+func TestIsTLSError(t *testing.T) {
+	tests := []struct {
+		name     string
+		stderr   string
+		errText  string
+		expected bool
+	}{
+		{
+			name:     "curl stderr trust error",
+			stderr:   "curl: (60) SSL certificate problem: certificate verify failed",
+			errText:  "",
+			expected: true,
+		},
+		{
+			name:     "exec API TLS error with empty stderr (x509)",
+			stderr:   "",
+			errText:  "exec.StreamWithContext failure: x509: certificate signed by unknown authority",
+			expected: true,
+		},
+		{
+			name:     "exec API TLS error with empty stderr (tls:)",
+			stderr:   "",
+			errText:  "tls: failed to verify certificate: x509: certificate signed by unknown authority",
+			expected: true,
+		},
+		{
+			name:     "non-TLS error with empty stderr",
+			stderr:   "",
+			errText:  "connection refused",
+			expected: false,
+		},
+		{
+			name:     "both empty",
+			stderr:   "",
+			errText:  "",
+			expected: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := IsTLSError(tc.stderr, tc.errText)
+			if got != tc.expected {
+				t.Errorf("IsTLSError(%q, %q) = %v, want %v", tc.stderr, tc.errText, got, tc.expected)
 			}
 		})
 	}
@@ -459,30 +512,36 @@ func TestRunSecuredCleanup(t *testing.T) {
 	})
 }
 
-// TestCleanupCallbackPropagatesError verifies that a cleanup callback built
-// around RunSecuredCleanup returns errors to callers (not nil) so DeferCleanup
-// fails the spec.
-func TestCleanupCallbackPropagatesError(t *testing.T) {
+// TestBuildCleanupFunc exercises the callback returned by BuildCleanupFunc
+// (the production function used by buildSecuredCleanup) with fake actions.
+func TestBuildCleanupFunc(t *testing.T) {
 	t.Run("wait failure propagated through callback", func(t *testing.T) {
 		f := &fakeCleanupActions{podCreated: true, waitErr: fmt.Errorf("pod stuck terminating")}
-		// Simulate what buildSecuredCleanup does: wrap RunSecuredCleanup in a closure.
-		callback := func() error { return RunSecuredCleanup(f) }
+		callback := BuildCleanupFunc(f)
 		err := callback()
-		if err == nil {
-			t.Fatal("callback must return the RunSecuredCleanup error, got nil")
-		}
-		if !strings.Contains(err.Error(), "termination wait") {
-			t.Errorf("callback error should mention wait: %v", err)
+		if err == nil || !strings.Contains(err.Error(), "termination wait") {
+			t.Errorf("callback should propagate wait error, got: %v", err)
 		}
 	})
-	t.Run("no-pod cleanup returns nil", func(t *testing.T) {
+	t.Run("no-pod cleanup returns nil and skips deletion", func(t *testing.T) {
 		f := &fakeCleanupActions{podCreated: false}
-		callback := func() error { return RunSecuredCleanup(f) }
+		callback := BuildCleanupFunc(f)
 		if err := callback(); err != nil {
 			t.Fatalf("expected nil, got: %v", err)
 		}
 		if f.deletePodCalled {
 			t.Error("should not delete a pod the fixture did not create")
+		}
+		if !f.releaseCalled {
+			t.Error("release should still be called even without a pod")
+		}
+	})
+	t.Run("release error propagated through callback", func(t *testing.T) {
+		f := &fakeCleanupActions{podCreated: true, releaseErr: fmt.Errorf("restore failed")}
+		callback := BuildCleanupFunc(f)
+		err := callback()
+		if err == nil || !strings.Contains(err.Error(), "release cluster resources") {
+			t.Errorf("expected release error, got: %v", err)
 		}
 	})
 }
@@ -592,12 +651,16 @@ func TestSnapshotPublisherInputs(t *testing.T) {
 	})
 }
 
-// TestConsecutiveFixtureSnapshot simulates two consecutive secured fixtures
-// against a pre-existing Secret (and ConfigMap). After the first fixture's
-// cleanup restores data AND labels, the second snapshot must succeed
-// (not reject the resource as a leftover).
+// TestConsecutiveFixtureSnapshot tests the full lifecycle of two consecutive
+// secured fixtures against pre-existing publisher inputs:
+//
+//  1. Original resources (no test-owner label) → snapshot succeeds.
+//  2. After provisioning, resources have test-owner label → snapshot
+//     rejects as leftover.
+//  3. After cleanup restores original data AND labels → second snapshot
+//     succeeds (no leftover rejection).
 func TestConsecutiveFixtureSnapshot(t *testing.T) {
-	// Simulate a pre-existing Secret without test-owner label.
+	// --- Phase 0: Pre-existing resources without test-owner label ---
 	origSecret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:   "ptp-event-publisher-client-tls",
@@ -613,7 +676,7 @@ func TestConsecutiveFixtureSnapshot(t *testing.T) {
 		Data: map[string]string{"ca": "orig-bundle"},
 	}
 
-	// First snapshot: succeeds, captures original state.
+	// --- Phase 1: First snapshot captures original state ---
 	get1 := func(name string) (interface{}, error) {
 		switch name {
 		case "ptp-event-publisher-client-tls":
@@ -625,23 +688,48 @@ func TestConsecutiveFixtureSnapshot(t *testing.T) {
 	}
 	s1, cm1, err := SnapshotPublisherInputs(get1)
 	if err != nil {
-		t.Fatalf("first snapshot should succeed: %v", err)
+		t.Fatalf("phase 1: first snapshot should succeed: %v", err)
 	}
 	if s1 == nil || cm1 == nil {
-		t.Fatal("first snapshot should capture both resources")
+		t.Fatal("phase 1: first snapshot should capture both resources")
 	}
-	// Verify original labels preserved in snapshot.
 	if s1.Labels[testOwnerLabel] != "" {
-		t.Error("snapshot should not have test-owner label from original")
+		t.Error("phase 1: snapshot should not have test-owner label")
 	}
 
-	// Simulate: setup adds test-owner label; cleanup restores original labels.
-	// After restore, the resource should have the ORIGINAL labels (no test-owner).
-	restoredSecret := origSecret.DeepCopy() // restore = original state
+	// --- Phase 2: After provisioning, resources have test-owner label ---
+	// Simulate what ProvisionSecuredCerts does: add the label.
+	testLabelledSecret := origSecret.DeepCopy()
+	testLabelledSecret.Labels[testOwnerLabel] = testOwnerValue
+	testLabelledSecret.Data = map[string][]byte{"tls.crt": []byte("test-cert")}
+	testLabelledCM := origCM.DeepCopy()
+	testLabelledCM.Labels[testOwnerLabel] = testOwnerValue
+	testLabelledCM.Data = map[string]string{"ca": "test-bundle"}
+
+	getLabelled := func(name string) (interface{}, error) {
+		switch name {
+		case "ptp-event-publisher-client-tls":
+			return testLabelledSecret, nil
+		case "ptp-event-publisher-client-ca":
+			return testLabelledCM, nil
+		}
+		return nil, fmt.Errorf("unknown")
+	}
+	_, _, err = SnapshotPublisherInputs(getLabelled)
+	if err == nil {
+		t.Fatal("phase 2: snapshot of test-labelled resources should be rejected as leftover")
+	}
+	if !strings.Contains(err.Error(), "leftover") {
+		t.Errorf("phase 2: error should mention leftover: %v", err)
+	}
+
+	// --- Phase 3: After cleanup restores original data + labels ---
+	// The production restore path sets existing.Data = origSecret.Data
+	// and existing.Labels = origSecret.Labels, removing the test-owner label.
+	restoredSecret := origSecret.DeepCopy()
 	restoredCM := origCM.DeepCopy()
 
-	// Second snapshot: must succeed (not reject as leftover).
-	get2 := func(name string) (interface{}, error) {
+	get3 := func(name string) (interface{}, error) {
 		switch name {
 		case "ptp-event-publisher-client-tls":
 			return restoredSecret, nil
@@ -650,39 +738,97 @@ func TestConsecutiveFixtureSnapshot(t *testing.T) {
 		}
 		return nil, fmt.Errorf("unknown")
 	}
-	s2, cm2, err := SnapshotPublisherInputs(get2)
+	s3, cm3, err := SnapshotPublisherInputs(get3)
 	if err != nil {
-		t.Fatalf("second snapshot after restore should succeed: %v", err)
+		t.Fatalf("phase 3: second snapshot after restore should succeed: %v", err)
 	}
-	if s2 == nil || cm2 == nil {
-		t.Fatal("second snapshot should capture both resources")
+	if s3 == nil || cm3 == nil {
+		t.Fatal("phase 3: second snapshot should capture both resources")
+	}
+	// Verify restored data matches originals.
+	if string(s3.Data["tls.crt"]) != "orig-cert" {
+		t.Errorf("phase 3: restored Secret data = %q, want %q", string(s3.Data["tls.crt"]), "orig-cert")
+	}
+	if s3.Labels[testOwnerLabel] != "" {
+		t.Error("phase 3: restored Secret should not have test-owner label")
+	}
+	if cm3.Data["ca"] != "orig-bundle" {
+		t.Errorf("phase 3: restored ConfigMap data = %q, want %q", cm3.Data["ca"], "orig-bundle")
 	}
 }
 
-// TestReleaseDoesNotDeletePods verifies that ReleaseClusterResources
-// (via RunSecuredCleanup) does not issue a pod delete when the fixture
-// created the pod — that path is handled by the UID-gated pod
-// delete/wait, not by the release sweep.
-func TestReleaseDoesNotDeletePods(t *testing.T) {
-	t.Run("release phase does not call DeleteConsumerPod", func(t *testing.T) {
-		// Simulate: pod created, delete+wait succeed, release called.
-		// The fakeCleanupActions.ReleaseClusterResources does NOT delete
-		// pods — it only records that it was called. The real
-		// prodCleanupActions.ReleaseClusterResources calls
-		// deleteTestOwnedNonPods (not deleteTestOwnedResources).
-		f := &fakeCleanupActions{podCreated: true}
+// orderedFakeActions extends fakeCleanupActions with call-order recording.
+type orderedFakeActions struct {
+	fakeCleanupActions
+	callOrder []string
+}
+
+func (f *orderedFakeActions) PodCreatedByFixture() bool {
+	return f.fakeCleanupActions.PodCreatedByFixture()
+}
+
+func (f *orderedFakeActions) DeleteConsumerPod() error {
+	f.callOrder = append(f.callOrder, "deletePod")
+	return f.fakeCleanupActions.DeleteConsumerPod()
+}
+
+func (f *orderedFakeActions) WaitForPodTermination() error {
+	f.callOrder = append(f.callOrder, "waitPod")
+	return f.fakeCleanupActions.WaitForPodTermination()
+}
+
+func (f *orderedFakeActions) ReleaseClusterResources() error {
+	f.callOrder = append(f.callOrder, "release")
+	return f.fakeCleanupActions.ReleaseClusterResources()
+}
+
+// TestCleanupOperationOrder verifies the operation order and pod-delete
+// gating in RunSecuredCleanup via the production release path.
+func TestCleanupOperationOrder(t *testing.T) {
+	t.Run("created pod: deletePod -> waitPod -> release, exactly one pod delete", func(t *testing.T) {
+		f := &orderedFakeActions{fakeCleanupActions: fakeCleanupActions{podCreated: true}}
 		err := RunSecuredCleanup(f)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		// DeleteConsumerPod is called exactly once (the UID-gated path).
-		if !f.deletePodCalled {
-			t.Error("DeleteConsumerPod should be called by RunSecuredCleanup")
+		want := []string{"deletePod", "waitPod", "release"}
+		if len(f.callOrder) != len(want) {
+			t.Fatalf("callOrder = %v, want %v", f.callOrder, want)
 		}
-		// ReleaseClusterResources is called, and in production it uses
-		// deleteTestOwnedNonPods which excludes pods.
-		if !f.releaseCalled {
-			t.Error("ReleaseClusterResources should be called")
+		for i, w := range want {
+			if f.callOrder[i] != w {
+				t.Errorf("callOrder[%d] = %q, want %q", i, f.callOrder[i], w)
+			}
+		}
+		// Exactly one pod delete (the UID-gated path; release issues none).
+		podDeletes := 0
+		for _, op := range f.callOrder {
+			if op == "deletePod" {
+				podDeletes++
+			}
+		}
+		if podDeletes != 1 {
+			t.Errorf("expected exactly 1 pod delete, got %d", podDeletes)
+		}
+	})
+
+	t.Run("no created pod: release only, no pod deletes", func(t *testing.T) {
+		f := &orderedFakeActions{fakeCleanupActions: fakeCleanupActions{podCreated: false}}
+		err := RunSecuredCleanup(f)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		want := []string{"release"}
+		if len(f.callOrder) != len(want) {
+			t.Fatalf("callOrder = %v, want %v", f.callOrder, want)
+		}
+		if f.callOrder[0] != "release" {
+			t.Errorf("callOrder[0] = %q, want %q", f.callOrder[0], "release")
+		}
+		for _, op := range f.callOrder {
+			if op == "deletePod" {
+				t.Error("should not delete a pod when fixture did not create one")
+			}
 		}
 	})
 }
@@ -711,6 +857,110 @@ func TestRollbackJoinsErrors(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "cleanup broke") {
 			t.Errorf("should contain cleanup error: %v", err)
+		}
+	})
+}
+
+// TestProdCleanupActionsWithFakeClientset tests the PRODUCTION
+// prodCleanupActions through k8s.io/client-go/kubernetes/fake.
+func TestProdCleanupActionsWithFakeClientset(t *testing.T) {
+	ns := "test-cloud-events"
+	podName := "consumer"
+	podUID := types.UID("pod-uid-123")
+
+	t.Run("created pod: exactly one UID-preconditioned delete, release after wait, no pod deletes in release", func(t *testing.T) {
+		// Create a fake clientset with the consumer pod and a test-labelled SA.
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: podName, Namespace: ns, UID: podUID,
+				Labels: map[string]string{testOwnerLabel: testOwnerValue},
+			},
+		}
+		sa := &corev1.ServiceAccount{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "consumer-sa", Namespace: ns, UID: "sa-uid",
+				Labels: map[string]string{testOwnerLabel: testOwnerValue},
+			},
+		}
+		cs := fake.NewSimpleClientset(pod, sa)
+
+		// Record actions.
+		var actions []k8stesting.Action
+		cs.PrependReactor("*", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			actions = append(actions, action)
+			return false, nil, nil // let the default reactor handle it
+		})
+
+		a := NewProdCleanupActions(cs, ns, podName, podUID, nil, nil)
+
+		// DeleteConsumerPod: must use UID precondition.
+		if err := a.DeleteConsumerPod(); err != nil {
+			t.Fatalf("DeleteConsumerPod: %v", err)
+		}
+
+		// Find the pod delete action.
+		podDeletes := 0
+		for _, act := range actions {
+			if act.GetVerb() == "delete" && act.GetResource().Resource == "pods" {
+				podDeletes++
+				da, ok := act.(k8stesting.DeleteActionImpl)
+				if !ok {
+					t.Fatal("expected DeleteActionImpl")
+				}
+				if da.DeleteOptions.Preconditions == nil || da.DeleteOptions.Preconditions.UID == nil {
+					t.Error("pod delete should have UID precondition")
+				} else if *da.DeleteOptions.Preconditions.UID != podUID {
+					t.Errorf("pod delete UID = %v, want %v", *da.DeleteOptions.Preconditions.UID, podUID)
+				}
+			}
+		}
+		if podDeletes != 1 {
+			t.Errorf("expected exactly 1 pod delete, got %d", podDeletes)
+		}
+
+		// ReleaseClusterResources: must NOT delete pods.
+		actions = nil // reset
+		if err := a.ReleaseClusterResources(); err != nil {
+			t.Fatalf("ReleaseClusterResources: %v", err)
+		}
+		for _, act := range actions {
+			if act.GetVerb() == "delete" && act.GetResource().Resource == "pods" {
+				t.Error("ReleaseClusterResources should not delete pods")
+			}
+		}
+		// Should have deleted the SA (non-pod resource).
+		saDeleted := false
+		for _, act := range actions {
+			if act.GetVerb() == "delete" && act.GetResource().Resource == "serviceaccounts" {
+				saDeleted = true
+			}
+		}
+		if !saDeleted {
+			t.Error("ReleaseClusterResources should delete test-owned SA")
+		}
+	})
+
+	t.Run("no created pod: no pod deletes at all", func(t *testing.T) {
+		cs := fake.NewSimpleClientset()
+		var actions []k8stesting.Action
+		cs.PrependReactor("*", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			actions = append(actions, action)
+			return false, nil, nil
+		})
+
+		a := NewProdCleanupActions(cs, ns, podName, "", nil, nil) // empty UID = not created
+		if a.PodCreatedByFixture() {
+			t.Error("should report pod not created")
+		}
+
+		// Run through RunSecuredCleanup which gates on PodCreatedByFixture.
+		if err := RunSecuredCleanup(a); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		for _, act := range actions {
+			if act.GetVerb() == "delete" && act.GetResource().Resource == "pods" {
+				t.Error("should not delete any pods when fixture did not create one")
+			}
 		}
 	})
 }

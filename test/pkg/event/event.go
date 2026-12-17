@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -33,6 +34,8 @@ import (
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/utils/pointer"
 )
 
@@ -417,13 +420,26 @@ func DeployConsumer(nodeNameFull string) (cleanup func() error, err error) {
 	if Secured() {
 		return DeploySecuredConsumer(nodeNameFull)
 	}
-	// Track whether the namespace existed before so we can roll back
-	// a newly created namespace if setup fails partway.
-	nsExistedBefore := namespaces.IsPresent(ConsumerNamespace, client.Client)
+	// Track namespace UID from before setup so rollback can use a UID
+	// precondition (never delete a namespace this attempt didn't create).
+	var nsUIDBeforeSetup types.UID
+	if ns, getErr := testclient.Client.CoreV1().Namespaces().Get(
+		context.TODO(), ConsumerNamespace, metav1.GetOptions{}); getErr == nil {
+		nsUIDBeforeSetup = ns.UID
+	}
+
 	if err := CreateConsumerApp(nodeNameFull); err != nil {
-		if !nsExistedBefore && namespaces.IsPresent(ConsumerNamespace, client.Client) {
-			if delErr := DeleteConsumerNamespace(); delErr != nil {
-				logrus.Errorf("plaintext rollback: could not delete namespace %s: %v", ConsumerNamespace, delErr)
+		// Roll back namespace if this attempt created it (UID changed or
+		// it didn't exist before).
+		if ns, getErr := testclient.Client.CoreV1().Namespaces().Get(
+			context.TODO(), ConsumerNamespace, metav1.GetOptions{}); getErr == nil && ns.UID != nsUIDBeforeSetup {
+			uid := ns.UID
+			delErr := testclient.Client.CoreV1().Namespaces().Delete(
+				context.TODO(), ConsumerNamespace, metav1.DeleteOptions{
+					Preconditions: &metav1.Preconditions{UID: &uid},
+				})
+			if delErr != nil && !kerrors.IsNotFound(delErr) && !kerrors.IsConflict(delErr) {
+				return nop, errors.Join(err, fmt.Errorf("plaintext namespace rollback: %w", delErr))
 			}
 		}
 		return nop, err
@@ -602,6 +618,14 @@ func CheckConsumerOAuthErrors() error {
 			ConsumerContainerName, ConsumerNamespace, ConsumerPodName)
 	}
 
+	// With restartCount > 1, previous logs only cover the penultimate
+	// container; earlier restarts' logs are lost. Return inconclusive.
+	if restartCount > 1 {
+		return fmt.Errorf("OAuth error check inconclusive: consumer restarted %d times; only the latest previous log is available", restartCount)
+	}
+
+	origUID := pod.UID
+
 	logsToCheck := []bool{false} // current log
 	if restartCount > 0 {
 		logsToCheck = append(logsToCheck, true) // also previous log
@@ -613,7 +637,6 @@ func CheckConsumerOAuthErrors() error {
 			GetLogs(ConsumerPodName, &opts).Stream(ctx)
 		if err != nil {
 			if previous {
-				// Previous logs unavailable after restart → inconclusive.
 				return fmt.Errorf("OAuth error check inconclusive: consumer restarted (count=%d) but previous logs unavailable: %w",
 					restartCount, err)
 			}
@@ -630,6 +653,22 @@ func CheckConsumerOAuthErrors() error {
 				label = "previous"
 			}
 			return fmt.Errorf("consumer %s log contains %q — the consumer SA likely lacks the system:auth-delegator ClusterRoleBinding", label, marker)
+		}
+	}
+
+	// Before declaring success, recheck pod UID and restartCount.
+	// If either changed during inspection, the logs we read may not
+	// reflect the current container.
+	recheckPod, recheckErr := testclient.Client.CoreV1().Pods(ConsumerNamespace).Get(ctx, ConsumerPodName, metav1.GetOptions{})
+	if recheckErr != nil {
+		return fmt.Errorf("OAuth error check inconclusive: recheck GET failed: %w", recheckErr)
+	}
+	if recheckPod.UID != origUID {
+		return fmt.Errorf("OAuth error check inconclusive: pod UID changed during inspection (was %s, now %s)", origUID, recheckPod.UID)
+	}
+	for _, cs := range recheckPod.Status.ContainerStatuses {
+		if cs.Name == ConsumerContainerName && cs.RestartCount != restartCount {
+			return fmt.Errorf("OAuth error check inconclusive: restartCount changed during inspection (was %d, now %d)", restartCount, cs.RestartCount)
 		}
 	}
 	return nil
@@ -931,12 +970,27 @@ func DeleteConsumerNamespace() error {
 const testOwnerLabel = "ptp-operator.test/owner"
 const testOwnerValue = "conformance"
 
-// deleteTestOwnedPods deletes only pods carrying the testOwnerLabel.
+// uidDeleteOpts returns DeleteOptions with a UID precondition so a
+// replacement object (different UID, same name) is not accidentally
+// deleted.
+func uidDeleteOpts(uid types.UID) metav1.DeleteOptions {
+	return metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}
+}
+
+// collectDeleteErr adds err to errs unless it is NotFound or Conflict
+// (replacement in place — leave it).
+func collectDeleteErr(errs *[]error, err error) {
+	if err != nil && !kerrors.IsNotFound(err) && !kerrors.IsConflict(err) {
+		*errs = append(*errs, err)
+	}
+}
+
+// deleteTestOwnedPods deletes only pods carrying the testOwnerLabel,
+// using per-object UID preconditions from the list result.
 func deleteTestOwnedPods(ns string) []error {
 	ctx := context.TODO()
 	sel := testOwnerLabel + "=" + testOwnerValue
 	opts := metav1.ListOptions{LabelSelector: sel}
-	delOpts := metav1.DeleteOptions{}
 	var errs []error
 	if podList, err := testclient.Client.CoreV1().Pods(ns).List(ctx, opts); err != nil {
 		if !kerrors.IsNotFound(err) {
@@ -944,53 +998,56 @@ func deleteTestOwnedPods(ns string) []error {
 		}
 	} else {
 		for i := range podList.Items {
-			if err := testclient.Client.CoreV1().Pods(ns).Delete(ctx, podList.Items[i].Name, delOpts); err != nil && !kerrors.IsNotFound(err) {
-				errs = append(errs, err)
-			}
+			collectDeleteErr(&errs, testclient.Client.CoreV1().Pods(ns).Delete(ctx, podList.Items[i].Name, uidDeleteOpts(podList.Items[i].UID)))
 		}
 	}
 	return errs
 }
 
 // deleteTestOwnedNonPods deletes services, SAs, secrets and configmaps
-// carrying the testOwnerLabel (but NOT pods).
+// carrying the testOwnerLabel (but NOT pods). Uses the global test client.
 func deleteTestOwnedNonPods(ns string) []error {
+	return deleteTestOwnedNonPodsWithClient(testclient.Client, ns)
+}
+
+// deleteTestOwnedNonPodsWithClient is the injectable version of
+// deleteTestOwnedNonPods. Tests inject a fake.NewSimpleClientset.
+func deleteTestOwnedNonPodsWithClient(cs kubernetes.Interface, ns string) []error {
 	ctx := context.TODO()
 	sel := testOwnerLabel + "=" + testOwnerValue
 	opts := metav1.ListOptions{LabelSelector: sel}
-	delOpts := metav1.DeleteOptions{}
 	var errs []error
-	collect := func(err error) {
+	collectList := func(err error) {
 		if err != nil && !kerrors.IsNotFound(err) {
 			errs = append(errs, err)
 		}
 	}
-	if svcs, err := testclient.Client.CoreV1().Services(ns).List(ctx, opts); err != nil {
-		collect(err)
+	if svcs, err := cs.CoreV1().Services(ns).List(ctx, opts); err != nil {
+		collectList(err)
 	} else {
 		for i := range svcs.Items {
-			collect(testclient.Client.CoreV1().Services(ns).Delete(ctx, svcs.Items[i].Name, delOpts))
+			collectDeleteErr(&errs, cs.CoreV1().Services(ns).Delete(ctx, svcs.Items[i].Name, uidDeleteOpts(svcs.Items[i].UID)))
 		}
 	}
-	if sas, err := testclient.Client.CoreV1().ServiceAccounts(ns).List(ctx, opts); err != nil {
-		collect(err)
+	if sas, err := cs.CoreV1().ServiceAccounts(ns).List(ctx, opts); err != nil {
+		collectList(err)
 	} else {
 		for i := range sas.Items {
-			collect(testclient.Client.CoreV1().ServiceAccounts(ns).Delete(ctx, sas.Items[i].Name, delOpts))
+			collectDeleteErr(&errs, cs.CoreV1().ServiceAccounts(ns).Delete(ctx, sas.Items[i].Name, uidDeleteOpts(sas.Items[i].UID)))
 		}
 	}
-	if secrets, err := testclient.Client.CoreV1().Secrets(ns).List(ctx, opts); err != nil {
-		collect(err)
+	if secrets, err := cs.CoreV1().Secrets(ns).List(ctx, opts); err != nil {
+		collectList(err)
 	} else {
 		for i := range secrets.Items {
-			collect(testclient.Client.CoreV1().Secrets(ns).Delete(ctx, secrets.Items[i].Name, delOpts))
+			collectDeleteErr(&errs, cs.CoreV1().Secrets(ns).Delete(ctx, secrets.Items[i].Name, uidDeleteOpts(secrets.Items[i].UID)))
 		}
 	}
-	if cms, err := testclient.Client.CoreV1().ConfigMaps(ns).List(ctx, opts); err != nil {
-		collect(err)
+	if cms, err := cs.CoreV1().ConfigMaps(ns).List(ctx, opts); err != nil {
+		collectList(err)
 	} else {
 		for i := range cms.Items {
-			collect(testclient.Client.CoreV1().ConfigMaps(ns).Delete(ctx, cms.Items[i].Name, delOpts))
+			collectDeleteErr(&errs, cs.CoreV1().ConfigMaps(ns).Delete(ctx, cms.Items[i].Name, uidDeleteOpts(cms.Items[i].UID)))
 		}
 	}
 	return errs
@@ -1003,48 +1060,47 @@ func deleteTestOwnedResources(ns string) []error {
 	ctx := context.TODO()
 	sel := testOwnerLabel + "=" + testOwnerValue
 	opts := metav1.ListOptions{LabelSelector: sel}
-	delOpts := metav1.DeleteOptions{}
 	var errs []error
 
-	collect := func(err error) {
+	collectList := func(err error) {
 		if err != nil && !kerrors.IsNotFound(err) {
 			errs = append(errs, err)
 		}
 	}
 
 	if pods, err := client.Client.CoreV1().Pods(ns).List(ctx, opts); err != nil {
-		collect(err)
+		collectList(err)
 	} else {
 		for i := range pods.Items {
-			collect(client.Client.CoreV1().Pods(ns).Delete(ctx, pods.Items[i].Name, delOpts))
+			collectDeleteErr(&errs, client.Client.CoreV1().Pods(ns).Delete(ctx, pods.Items[i].Name, uidDeleteOpts(pods.Items[i].UID)))
 		}
 	}
 	if svcs, err := client.Client.CoreV1().Services(ns).List(ctx, opts); err != nil {
-		collect(err)
+		collectList(err)
 	} else {
 		for i := range svcs.Items {
-			collect(client.Client.CoreV1().Services(ns).Delete(ctx, svcs.Items[i].Name, delOpts))
+			collectDeleteErr(&errs, client.Client.CoreV1().Services(ns).Delete(ctx, svcs.Items[i].Name, uidDeleteOpts(svcs.Items[i].UID)))
 		}
 	}
 	if sas, err := client.Client.CoreV1().ServiceAccounts(ns).List(ctx, opts); err != nil {
-		collect(err)
+		collectList(err)
 	} else {
 		for i := range sas.Items {
-			collect(client.Client.CoreV1().ServiceAccounts(ns).Delete(ctx, sas.Items[i].Name, delOpts))
+			collectDeleteErr(&errs, client.Client.CoreV1().ServiceAccounts(ns).Delete(ctx, sas.Items[i].Name, uidDeleteOpts(sas.Items[i].UID)))
 		}
 	}
 	if secrets, err := client.Client.CoreV1().Secrets(ns).List(ctx, opts); err != nil {
-		collect(err)
+		collectList(err)
 	} else {
 		for i := range secrets.Items {
-			collect(client.Client.CoreV1().Secrets(ns).Delete(ctx, secrets.Items[i].Name, delOpts))
+			collectDeleteErr(&errs, client.Client.CoreV1().Secrets(ns).Delete(ctx, secrets.Items[i].Name, uidDeleteOpts(secrets.Items[i].UID)))
 		}
 	}
 	if cms, err := client.Client.CoreV1().ConfigMaps(ns).List(ctx, opts); err != nil {
-		collect(err)
+		collectList(err)
 	} else {
 		for i := range cms.Items {
-			collect(client.Client.CoreV1().ConfigMaps(ns).Delete(ctx, cms.Items[i].Name, delOpts))
+			collectDeleteErr(&errs, client.Client.CoreV1().ConfigMaps(ns).Delete(ctx, cms.Items[i].Name, uidDeleteOpts(cms.Items[i].UID)))
 		}
 	}
 	return errs
@@ -1192,6 +1248,162 @@ func ConsumerExists() bool {
 	_, err := testclient.Client.CoreV1().Pods(ConsumerNamespace).Get(
 		ctx, ConsumerPodName, metav1.GetOptions{})
 	return err == nil
+}
+
+// ParseCurrentStateResponse parses a curl response containing a JSON body
+// followed by an HTTP status code on the last line (from curl -w '\n%{http_code}').
+// Returns the HTTP status and the event type from the cloud event JSON body.
+// Rejects input that does not contain a valid CurrentState JSON response.
+func ParseCurrentStateResponse(output string) (httpStatus int, eventType string, err error) {
+	output = strings.TrimSpace(output)
+	if output == "" {
+		return 0, "", fmt.Errorf("empty response")
+	}
+	lines := strings.Split(output, "\n")
+	statusLine := strings.TrimSpace(lines[len(lines)-1])
+	status, parseErr := strconv.Atoi(statusLine)
+	if parseErr != nil {
+		return 0, "", fmt.Errorf("could not parse HTTP status from last line %q: %w", statusLine, parseErr)
+	}
+	body := strings.TrimSpace(strings.Join(lines[:len(lines)-1], "\n"))
+	if body == "" {
+		return status, "", nil
+	}
+	var event struct {
+		Type   string `json:"type"`
+		Source string `json:"source"`
+	}
+	if jsonErr := json.Unmarshal([]byte(body), &event); jsonErr != nil {
+		return status, "", fmt.Errorf("response is not valid JSON: %w", jsonErr)
+	}
+	return status, event.Type, nil
+}
+
+// VerifyCurrentStateGET performs an actual HTTPS GET of the publisher's
+// CurrentState endpoint for the given resource path and expected event type.
+// It creates a short-lived probe pod (like probePublisherMTLS) with the
+// consumer's client cert/key, CA, and SA token — proving the authenticated
+// consumer-to-publisher CurrentState GET path works independently of push
+// delivery. The probe pod uses the cloud-event-proxy image which has curl.
+func VerifyCurrentStateGET(publisherPod *corev1.Pod, resourcePath, expectedEventType string) error {
+	nodeName := publisherPod.Spec.NodeName
+	if strings.Contains(nodeName, ".") {
+		nodeName = strings.SplitN(nodeName, ".", 2)[0]
+	}
+	csURL := fmt.Sprintf("https://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043"+
+		"/api/ocloudNotifications/v2/%s/CurrentState",
+		nodeName, ProducerNamespace, strings.TrimPrefix(resourcePath, "/"))
+
+	// Reuse the cloud-event-proxy image (has curl) from an existing daemon pod.
+	probeImage, imgErr := GetCloudEventProxyImageFromPod()
+	if imgErr != nil {
+		return fmt.Errorf("get image for CurrentState probe: %w", imgErr)
+	}
+
+	const csProbePod = "currentstate-probe"
+	tokenExpiry := int64(600)
+	rootUser := pointer.Int64(0)
+	probePod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      csProbePod,
+			Namespace: ConsumerNamespace,
+			Labels:    map[string]string{testOwnerLabel: testOwnerValue},
+		},
+		Spec: corev1.PodSpec{
+			ServiceAccountName: ConsumerSaName,
+			RestartPolicy:      corev1.RestartPolicyNever,
+			Volumes: []corev1.Volume{
+				{Name: "client-certs", VolumeSource: corev1.VolumeSource{
+					Secret: &corev1.SecretVolumeSource{SecretName: consumerClientCertsSecret}}},
+				{Name: "ca-bundle", VolumeSource: corev1.VolumeSource{
+					Secret: &corev1.SecretVolumeSource{SecretName: consumerCABundleSecret}}},
+				{Name: "event-api-token", VolumeSource: corev1.VolumeSource{
+					Projected: &corev1.ProjectedVolumeSource{
+						Sources: []corev1.VolumeProjection{{
+							ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+								Audience:          "https://kubernetes.default.svc",
+								ExpirationSeconds: &tokenExpiry,
+								Path:              "token",
+							},
+						}},
+					}}},
+			},
+			Containers: []corev1.Container{{
+				Name:    "probe",
+				Image:   probeImage,
+				Command: []string{"sleep", "120"},
+				SecurityContext: &corev1.SecurityContext{
+					Privileged: pointer.Bool(true),
+					RunAsUser:  rootUser,
+				},
+				VolumeMounts: []corev1.VolumeMount{
+					{Name: "client-certs", MountPath: "/certs/client", ReadOnly: true},
+					{Name: "ca-bundle", MountPath: "/certs/ca", ReadOnly: true},
+					{Name: "event-api-token", MountPath: "/var/run/event-api-token", ReadOnly: true},
+				},
+			}},
+		},
+	}
+
+	ctx := context.TODO()
+	podInstance, createErr := testclient.Client.CoreV1().Pods(ConsumerNamespace).Create(ctx, probePod, metav1.CreateOptions{})
+	if createErr != nil {
+		return fmt.Errorf("create CurrentState probe pod: %w", createErr)
+	}
+	defer func() {
+		_ = testclient.Client.CoreV1().Pods(ConsumerNamespace).Delete(ctx, csProbePod, metav1.DeleteOptions{})
+	}()
+
+	if err := pods.WaitForCondition(testclient.Client, podInstance, corev1.ContainersReady, corev1.ConditionTrue, 2*time.Minute); err != nil {
+		return fmt.Errorf("CurrentState probe pod not ready: %w", err)
+	}
+
+	curlCmd := []string{"sh", "-c",
+		"curl -sS --max-time 10" +
+			" --cert /certs/client/tls.crt" +
+			" --key /certs/client/tls.key" +
+			" --cacert /certs/ca/ca-bundle.crt" +
+			" -H \"Authorization: Bearer $(cat /var/run/event-api-token/token)\"" +
+			" -w '\\n%{http_code}'" +
+			" " + csURL}
+
+	execCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	buf, stderr, err := pods.ExecCommandCtx(execCtx, testclient.Client, false, podInstance, "probe", curlCmd)
+	if err != nil {
+		return fmt.Errorf("CurrentState GET exec failed: %w (stderr: %s)", err, stderr.String())
+	}
+
+	status, eventType, parseErr := ParseCurrentStateResponse(buf.String())
+	if parseErr != nil {
+		return fmt.Errorf("CurrentState response parse error: %w (raw: %s)", parseErr, buf.String())
+	}
+	if status != 200 {
+		return fmt.Errorf("CurrentState GET returned HTTP %d, expected 200 (body: %s)", status, buf.String())
+	}
+	if eventType == "" {
+		return fmt.Errorf("CurrentState response has no event type (body: %s)", buf.String())
+	}
+	if expectedEventType != "" && eventType != expectedEventType {
+		return fmt.Errorf("CurrentState event type %q does not match expected %q", eventType, expectedEventType)
+	}
+	logrus.Infof("CurrentState GET succeeded: HTTP %d, type=%s", status, eventType)
+	return nil
+}
+
+// ConsumerIsTestOwned reports whether the consumer pod exists in the
+// expected namespace and carries the test-owner label. Used to verify
+// ownership before reusing a pre-existing consumer in secured mode.
+func ConsumerIsTestOwned() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pod, err := testclient.Client.CoreV1().Pods(ConsumerNamespace).Get(
+		ctx, ConsumerPodName, metav1.GetOptions{})
+	if err != nil {
+		return false
+	}
+	return ConsumerNamespace == SecuredConsumerNamespace &&
+		pod.Labels[testOwnerLabel] == testOwnerValue
 }
 
 // LatestInitialEvent returns the newest CurrentState event of the given type
