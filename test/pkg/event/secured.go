@@ -96,10 +96,21 @@ type securedFixtureState struct {
 	pubCACM       pubInputState
 	origSecret    *corev1.Secret    // snapshot of pre-existing Secret (nil if absent)
 	origCACM      *corev1.ConfigMap // snapshot of pre-existing ConfigMap (nil if absent)
-	pendingProbes []types.UID       // probe pods whose termination wait failed
+	pendingProbes []pendingProbe    // probe pods whose termination wait failed
 	nsName        string            // consumer namespace name used by this fixture
 	nsUID         types.UID         // UID if the fixture created the namespace (empty = shared)
 }
+
+// pendingProbe identifies a probe pod whose termination wait failed.
+type pendingProbe struct {
+	name string
+	uid  types.UID
+}
+
+// ProbeTerminationTimeout is the budget for waiting for a probe pod to
+// terminate. It must be strictly larger than any terminationGracePeriod
+// on probe pods (which is 0) so a normal deletion never hits this.
+const ProbeTerminationTimeout = 120 * time.Second
 
 // activeFixture is the current fixture state during setup. It is set by
 // DeploySecuredConsumer and cleared by cleanup. ProvisionSecuredCerts
@@ -446,25 +457,30 @@ const trustProbeContainerName = "probe"
 // subscriptions endpoint every 5s until the TLS handshake succeeds
 // (any HTTP status) or the deadline expires. The pod is deleted on
 // return regardless of outcome.
-func probePublisherMTLS(nodeNameFull string, deadline time.Time) (returnErr error) {
-	ctx := context.TODO()
-
-	probeImage, err := GetCloudEventProxyImageFromPod()
-	if err != nil {
-		return fmt.Errorf("get image for trust probe pod: %w", err)
+// ProbeDeleteOptions returns delete options for a probe pod with
+// GracePeriodSeconds=0 (immediate kill) and a UID precondition.
+func ProbeDeleteOptions(uid types.UID) metav1.DeleteOptions {
+	return metav1.DeleteOptions{
+		Preconditions:      &metav1.Preconditions{UID: &uid},
+		GracePeriodSeconds: pointer.Int64(0),
 	}
+}
 
+// BuildTrustProbePod returns the pod spec for the trust-probe pod.
+// The caller creates it and manages its lifecycle.
+func BuildTrustProbePod(ns, image string) *corev1.Pod {
 	tokenExpiry := int64(600)
 	rootUser := pointer.Int64(0)
-	pod := &corev1.Pod{
+	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      trustProbePodName,
-			Namespace: ConsumerNamespace,
+			Namespace: ns,
 			Labels:    map[string]string{testOwnerLabel: testOwnerValue},
 		},
 		Spec: corev1.PodSpec{
-			ServiceAccountName: ConsumerSaName,
-			RestartPolicy:      corev1.RestartPolicyNever,
+			ServiceAccountName:            ConsumerSaName,
+			RestartPolicy:                 corev1.RestartPolicyNever,
+			TerminationGracePeriodSeconds: pointer.Int64(0),
 			Volumes: []corev1.Volume{
 				{Name: "client-certs", VolumeSource: corev1.VolumeSource{
 					Secret: &corev1.SecretVolumeSource{SecretName: consumerClientCertsSecret}}},
@@ -483,7 +499,7 @@ func probePublisherMTLS(nodeNameFull string, deadline time.Time) (returnErr erro
 			},
 			Containers: []corev1.Container{{
 				Name:    trustProbeContainerName,
-				Image:   probeImage,
+				Image:   image,
 				Command: []string{"sleep", "300"},
 				SecurityContext: &corev1.SecurityContext{
 					Privileged: pointer.Bool(true),
@@ -497,6 +513,17 @@ func probePublisherMTLS(nodeNameFull string, deadline time.Time) (returnErr erro
 			}},
 		},
 	}
+}
+
+func probePublisherMTLS(nodeNameFull string, deadline time.Time) (returnErr error) {
+	ctx := context.TODO()
+
+	probeImage, err := GetCloudEventProxyImageFromPod()
+	if err != nil {
+		return fmt.Errorf("get image for trust probe pod: %w", err)
+	}
+
+	pod := BuildTrustProbePod(ConsumerNamespace, probeImage)
 
 	podInstance, err := client.Client.CoreV1().Pods(ConsumerNamespace).Create(ctx, pod, metav1.CreateOptions{})
 	if err != nil {
@@ -504,13 +531,13 @@ func probePublisherMTLS(nodeNameFull string, deadline time.Time) (returnErr erro
 	}
 	probeUID := podInstance.UID
 	defer func() {
-		delOpts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &probeUID}}
+		delOpts := ProbeDeleteOptions(probeUID)
 		if delErr := client.Client.CoreV1().Pods(ConsumerNamespace).Delete(ctx, trustProbePodName, delOpts); delErr != nil && !kerrors.IsNotFound(delErr) && !kerrors.IsConflict(delErr) {
 			returnErr = errors.Join(returnErr, fmt.Errorf("delete trust-probe pod: %w", delErr))
 		}
-		if waitErr := waitForPodGoneByUID(ConsumerNamespace, trustProbePodName, probeUID, 30*time.Second); waitErr != nil {
+		if waitErr := waitForPodGoneByUID(ConsumerNamespace, trustProbePodName, probeUID, ProbeTerminationTimeout); waitErr != nil {
 			returnErr = errors.Join(returnErr, fmt.Errorf("wait for trust-probe termination: %w", waitErr))
-			activeFixture.pendingProbes = append(activeFixture.pendingProbes, probeUID)
+			activeFixture.pendingProbes = append(activeFixture.pendingProbes, pendingProbe{name: trustProbePodName, uid: probeUID})
 		}
 	}()
 
@@ -1105,10 +1132,10 @@ func buildSecuredCleanup(origPubSecret *corev1.Secret, origPubCACM *corev1.Confi
 		}
 
 		// Wait for any pending probe pods before releasing dependencies.
-		for _, pUID := range fix.pendingProbes {
-			if waitErr := waitForPodGoneByUID(fixNS, "", pUID, 30*time.Second); waitErr != nil {
-				logrus.Warnf("pending probe UID %s still running: %v (preserving deps)", pUID, waitErr)
-				return fmt.Errorf("pending probe pod UID %s still running: %w", pUID, waitErr)
+		for _, pp := range fix.pendingProbes {
+			if waitErr := waitForPodGoneByUID(fixNS, pp.name, pp.uid, ProbeTerminationTimeout); waitErr != nil {
+				logrus.Warnf("pending probe %s (UID %s) still running: %v (preserving deps)", pp.name, pp.uid, waitErr)
+				return fmt.Errorf("pending probe pod %s (UID %s) still running: %w", pp.name, pp.uid, waitErr)
 			}
 		}
 		fix.pendingProbes = nil

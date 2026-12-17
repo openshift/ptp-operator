@@ -1312,33 +1312,20 @@ func ParseCurrentStateResponse(output string) (httpStatus int, eventType string,
 // consumer's client cert/key, CA, and SA token — proving the authenticated
 // consumer-to-publisher CurrentState GET path works independently of push
 // delivery. The probe pod uses the cloud-event-proxy image which has curl.
-func VerifyCurrentStateGET(publisherPod *corev1.Pod, resourcePath, expectedEventType string) (returnErr error) {
-	nodeName := publisherPod.Spec.NodeName
-	if strings.Contains(nodeName, ".") {
-		nodeName = strings.SplitN(nodeName, ".", 2)[0]
-	}
-	csURL := fmt.Sprintf("https://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043"+
-		"/api/ocloudNotifications/v2/%s/CurrentState",
-		nodeName, ProducerNamespace, strings.TrimPrefix(resourcePath, "/"))
-
-	// Reuse the cloud-event-proxy image (has curl) from an existing daemon pod.
-	probeImage, imgErr := GetCloudEventProxyImageFromPod()
-	if imgErr != nil {
-		return fmt.Errorf("get image for CurrentState probe: %w", imgErr)
-	}
-
-	const csProbePod = "currentstate-probe"
+// BuildCurrentStateProbePod returns the pod spec for the currentstate-probe.
+func BuildCurrentStateProbePod(ns, image string) *corev1.Pod {
 	tokenExpiry := int64(600)
 	rootUser := pointer.Int64(0)
-	probePod := &corev1.Pod{
+	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      csProbePod,
-			Namespace: ConsumerNamespace,
+			Name:      "currentstate-probe",
+			Namespace: ns,
 			Labels:    map[string]string{testOwnerLabel: testOwnerValue},
 		},
 		Spec: corev1.PodSpec{
-			ServiceAccountName: ConsumerSaName,
-			RestartPolicy:      corev1.RestartPolicyNever,
+			ServiceAccountName:            ConsumerSaName,
+			RestartPolicy:                 corev1.RestartPolicyNever,
+			TerminationGracePeriodSeconds: pointer.Int64(0),
 			Volumes: []corev1.Volume{
 				{Name: "client-certs", VolumeSource: corev1.VolumeSource{
 					Secret: &corev1.SecretVolumeSource{SecretName: consumerClientCertsSecret}}},
@@ -1357,7 +1344,7 @@ func VerifyCurrentStateGET(publisherPod *corev1.Pod, resourcePath, expectedEvent
 			},
 			Containers: []corev1.Container{{
 				Name:    "probe",
-				Image:   probeImage,
+				Image:   image,
 				Command: []string{"sleep", "120"},
 				SecurityContext: &corev1.SecurityContext{
 					Privileged: pointer.Bool(true),
@@ -1371,6 +1358,25 @@ func VerifyCurrentStateGET(publisherPod *corev1.Pod, resourcePath, expectedEvent
 			}},
 		},
 	}
+}
+
+func VerifyCurrentStateGET(publisherPod *corev1.Pod, resourcePath, expectedEventType string) (returnErr error) {
+	nodeName := publisherPod.Spec.NodeName
+	if strings.Contains(nodeName, ".") {
+		nodeName = strings.SplitN(nodeName, ".", 2)[0]
+	}
+	csURL := fmt.Sprintf("https://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043"+
+		"/api/ocloudNotifications/v2/%s/CurrentState",
+		nodeName, ProducerNamespace, strings.TrimPrefix(resourcePath, "/"))
+
+	// Reuse the cloud-event-proxy image (has curl) from an existing daemon pod.
+	probeImage, imgErr := GetCloudEventProxyImageFromPod()
+	if imgErr != nil {
+		return fmt.Errorf("get image for CurrentState probe: %w", imgErr)
+	}
+
+	const csProbePod = "currentstate-probe"
+	probePod := BuildCurrentStateProbePod(ConsumerNamespace, probeImage)
 
 	ctx := context.TODO()
 	podInstance, createErr := testclient.Client.CoreV1().Pods(ConsumerNamespace).Create(ctx, probePod, metav1.CreateOptions{})
@@ -1379,13 +1385,13 @@ func VerifyCurrentStateGET(publisherPod *corev1.Pod, resourcePath, expectedEvent
 	}
 	probeUID := podInstance.UID
 	defer func() {
-		delOpts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &probeUID}}
+		delOpts := ProbeDeleteOptions(probeUID)
 		if delErr := testclient.Client.CoreV1().Pods(ConsumerNamespace).Delete(ctx, csProbePod, delOpts); delErr != nil && !kerrors.IsNotFound(delErr) && !kerrors.IsConflict(delErr) {
 			returnErr = errors.Join(returnErr, fmt.Errorf("delete currentstate-probe pod: %w", delErr))
 		}
-		if waitErr := waitForPodGoneByUID(ConsumerNamespace, csProbePod, probeUID, 30*time.Second); waitErr != nil {
+		if waitErr := waitForPodGoneByUID(ConsumerNamespace, csProbePod, probeUID, ProbeTerminationTimeout); waitErr != nil {
 			returnErr = errors.Join(returnErr, fmt.Errorf("wait for currentstate-probe termination: %w", waitErr))
-			activeFixture.pendingProbes = append(activeFixture.pendingProbes, probeUID)
+			activeFixture.pendingProbes = append(activeFixture.pendingProbes, pendingProbe{name: csProbePod, uid: probeUID})
 		}
 	}()
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
@@ -1950,4 +1951,84 @@ func TestCleanupRetryUsesFixtureNamespace(t *testing.T) {
 				ConsumerNamespacePlaintext, action)
 		}
 	}
+}
+
+// TestProbePodsTerminatePromptly verifies the production probe pod
+// builders and delete options have terminationGracePeriodSeconds=0
+// and GracePeriodSeconds=0.
+func TestProbePodsTerminatePromptly(t *testing.T) {
+	t.Run("BuildTrustProbePod has terminationGracePeriodSeconds 0", func(t *testing.T) {
+		pod := BuildTrustProbePod("cloud-events", "test-image:latest")
+		if pod.Spec.TerminationGracePeriodSeconds == nil || *pod.Spec.TerminationGracePeriodSeconds != 0 {
+			t.Errorf("trust-probe TerminationGracePeriodSeconds = %v, want 0",
+				pod.Spec.TerminationGracePeriodSeconds)
+		}
+		if pod.Name != "trust-probe" {
+			t.Errorf("name = %q, want trust-probe", pod.Name)
+		}
+	})
+
+	t.Run("BuildCurrentStateProbePod has terminationGracePeriodSeconds 0", func(t *testing.T) {
+		pod := BuildCurrentStateProbePod("cloud-events", "test-image:latest")
+		if pod.Spec.TerminationGracePeriodSeconds == nil || *pod.Spec.TerminationGracePeriodSeconds != 0 {
+			t.Errorf("currentstate-probe TerminationGracePeriodSeconds = %v, want 0",
+				pod.Spec.TerminationGracePeriodSeconds)
+		}
+		if pod.Name != "currentstate-probe" {
+			t.Errorf("name = %q, want currentstate-probe", pod.Name)
+		}
+	})
+
+	t.Run("ProbeDeleteOptions has GracePeriodSeconds 0 and UID precondition", func(t *testing.T) {
+		uid := types.UID("test-uid")
+		opts := ProbeDeleteOptions(uid)
+		if opts.GracePeriodSeconds == nil || *opts.GracePeriodSeconds != 0 {
+			t.Errorf("GracePeriodSeconds = %v, want 0", opts.GracePeriodSeconds)
+		}
+		if opts.Preconditions == nil || opts.Preconditions.UID == nil || *opts.Preconditions.UID != uid {
+			t.Errorf("UID precondition = %v, want %s", opts.Preconditions, uid)
+		}
+	})
+
+	t.Run("probe delete via fake clientset records correct options", func(t *testing.T) {
+		uid := types.UID("probe-uid-42")
+		pod := BuildTrustProbePod("cloud-events", "img")
+		pod.UID = uid
+		cs := fake.NewSimpleClientset(pod)
+
+		delOpts := ProbeDeleteOptions(uid)
+		err := cs.CoreV1().Pods("cloud-events").Delete(context.TODO(), "trust-probe", delOpts)
+		if err != nil {
+			t.Fatalf("delete failed: %v", err)
+		}
+		// Find the delete action and verify options.
+		for _, action := range cs.Actions() {
+			if action.GetVerb() == "delete" && action.GetResource().Resource == "pods" {
+				da := action.(k8stesting.DeleteActionImpl)
+				if da.DeleteOptions.GracePeriodSeconds == nil || *da.DeleteOptions.GracePeriodSeconds != 0 {
+					t.Error("recorded delete should have GracePeriodSeconds 0")
+				}
+				if da.DeleteOptions.Preconditions == nil || da.DeleteOptions.Preconditions.UID == nil || *da.DeleteOptions.Preconditions.UID != uid {
+					t.Errorf("recorded delete should have UID precondition %s", uid)
+				}
+			}
+		}
+	})
+
+	t.Run("wait-timeout message includes pod name and UID", func(t *testing.T) {
+		err := waitForPodGoneByUIDWithClient(
+			fake.NewSimpleClientset(&corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: "trust-probe", Namespace: "cloud-events", UID: "uid-1"},
+			}),
+			"cloud-events", "trust-probe", "uid-1", 1*time.Millisecond)
+		if err == nil {
+			t.Fatal("expected timeout error")
+		}
+		if !strings.Contains(err.Error(), "trust-probe") {
+			t.Errorf("error should contain pod name: %v", err)
+		}
+		if !strings.Contains(err.Error(), "uid-1") {
+			t.Errorf("error should contain UID: %v", err)
+		}
+	})
 }
