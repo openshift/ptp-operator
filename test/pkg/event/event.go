@@ -393,7 +393,7 @@ func CreateConsumerApp(nodeNameFull string) (err error) {
 
 	ptNS := &corev1.Namespace{ObjectMeta: v1.ObjectMeta{Name: ConsumerNamespace, Labels: labels}}
 	plaintextCreatedNsUID = "" // reset before each attempt
-	createdNS, createErr := testclient.Client.CoreV1().Namespaces().Create(
+	createdNS, createErr := plaintextClient().CoreV1().Namespaces().Create(
 		context.TODO(), ptNS, v1.CreateOptions{})
 	if createErr != nil {
 		if !kerrors.IsAlreadyExists(createErr) {
@@ -436,6 +436,30 @@ func CreateConsumerApp(nodeNameFull string) (err error) {
 // provisions TLS/OAuth resources, saves pre-existing publisher inputs,
 // and returns a cleanup that restores them. In plaintext mode it calls
 // CreateConsumerApp and the cleanup deletes the consumer namespace.
+// PlaintextClientOverride, when non-nil, is used by DeployConsumer's
+// plaintext rollback instead of testclient.Client. Tests inject a fake.
+var PlaintextClientOverride kubernetes.Interface
+
+// PlaintextSetupFunc is the function DeployConsumer calls for plaintext
+// setup. Defaults to CreateConsumerApp. Tests override it to inject a
+// fake that can fail at controlled points.
+var PlaintextSetupFunc func(string) error
+
+func plaintextSetup(nodeNameFull string) error {
+	if PlaintextSetupFunc != nil {
+		return PlaintextSetupFunc(nodeNameFull)
+	}
+	return CreateConsumerApp(nodeNameFull)
+}
+
+// plaintextClient returns the clientset for the plaintext deploy path.
+func plaintextClient() kubernetes.Interface {
+	if PlaintextClientOverride != nil {
+		return PlaintextClientOverride
+	}
+	return testclient.Client
+}
+
 // ResetPlaintextNsUID clears the per-attempt plaintext namespace UID
 // so a stale UID from an earlier attempt never leaks into rollback.
 // Called at the start of each DeployConsumer attempt.
@@ -449,14 +473,14 @@ func DeployConsumer(nodeNameFull string) (cleanup func() error, err error) {
 	if Secured() {
 		return DeploySecuredConsumer(nodeNameFull)
 	}
-	if err := CreateConsumerApp(nodeNameFull); err != nil {
+	if err := plaintextSetup(nodeNameFull); err != nil {
 		// Roll back namespace if this attempt created it. The UID is
 		// recorded directly from the Create result by CreateConsumerApp
 		// (no later GET needed). AlreadyExists sets the UID to empty
 		// (not ours, no rollback).
 		if plaintextCreatedNsUID != "" {
 			uid := plaintextCreatedNsUID
-			delErr := testclient.Client.CoreV1().Namespaces().Delete(
+			delErr := plaintextClient().CoreV1().Namespaces().Delete(
 				context.TODO(), ConsumerNamespace, metav1.DeleteOptions{
 					Preconditions: &metav1.Preconditions{UID: &uid},
 				})

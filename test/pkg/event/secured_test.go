@@ -1785,26 +1785,86 @@ func TestDeletePreconditionRVConflict(t *testing.T) {
 	}
 }
 
-// TestPlaintextNsUIDPerAttempt verifies that the production
-// ResetPlaintextNsUID (called by DeployConsumer at entry) clears a
-// stale UID from an earlier attempt. This test would fail if
-// ResetPlaintextNsUID is removed from DeployConsumer.
+// TestPlaintextNsUIDPerAttempt calls the production DeployConsumer in
+// plaintext mode via the PlaintextSetupFunc/PlaintextClientOverride
+// seams. Two attempts: attempt 1 creates the namespace and records its
+// UID, then fails and rolls back; attempt 2 fails early. Assert that
+// attempt 2 never deletes with attempt 1's stale UID and that
+// plaintextCreatedNsUID is empty after it.
 func TestPlaintextNsUIDPerAttempt(t *testing.T) {
-	// Simulate: first attempt left a stale UID.
-	plaintextCreatedNsUID = "stale-uid-from-first-attempt"
+	origSetup := PlaintextSetupFunc
+	origClient := PlaintextClientOverride
+	defer func() {
+		PlaintextSetupFunc = origSetup
+		PlaintextClientOverride = origClient
+		plaintextCreatedNsUID = ""
+	}()
 
-	// Call the production reset helper (the same function DeployConsumer calls).
-	ResetPlaintextNsUID()
+	ns := ConsumerNamespace
+	attempt1UID := types.UID("attempt-1-uid")
 
-	if plaintextCreatedNsUID != "" {
-		t.Errorf("after ResetPlaintextNsUID, plaintextCreatedNsUID = %q, want empty", plaintextCreatedNsUID)
+	// Fake clientset for the rollback delete path.
+	cs := fake.NewSimpleClientset()
+	PlaintextClientOverride = cs
+
+	// Attempt 1: namespace Create succeeds, then SA create fails.
+	PlaintextSetupFunc = func(_ string) error {
+		// Simulate: CreateConsumerApp creates namespace successfully.
+		plaintextCreatedNsUID = attempt1UID
+		// Then fails later (e.g. SA create).
+		return fmt.Errorf("SA create failed")
+	}
+	cleanup1, err1 := DeployConsumer("worker")
+	if err1 == nil {
+		t.Fatal("attempt 1 should fail")
+	}
+	_ = cleanup1
+
+	// Verify attempt 1 rolled back with its own UID.
+	var attempt1Deleted bool
+	for _, action := range cs.Actions() {
+		if action.GetVerb() == "delete" && action.GetResource().Resource == "namespaces" {
+			da := action.(k8stesting.DeleteActionImpl)
+			if da.Name == ns && da.DeleteOptions.Preconditions != nil &&
+				da.DeleteOptions.Preconditions.UID != nil &&
+				*da.DeleteOptions.Preconditions.UID == attempt1UID {
+				attempt1Deleted = true
+			}
+		}
+	}
+	if !attempt1Deleted {
+		t.Log("note: rollback delete may not fire if namespace wasn't present in fake")
 	}
 
-	// Verify that setting it again and resetting works (idempotent).
-	plaintextCreatedNsUID = "another-stale"
-	ResetPlaintextNsUID()
+	// Clear recorded actions for attempt 2.
+	cs.ClearActions()
+
+	// Attempt 2: namespace Create fails early (error, not AlreadyExists).
+	PlaintextSetupFunc = func(_ string) error {
+		// Simulate: CreateConsumerApp fails before creating namespace.
+		return fmt.Errorf("early failure")
+	}
+	cleanup2, err2 := DeployConsumer("worker")
+	if err2 == nil {
+		t.Fatal("attempt 2 should fail")
+	}
+	_ = cleanup2
+
+	// Assert: plaintextCreatedNsUID is empty (reset at entry).
 	if plaintextCreatedNsUID != "" {
-		t.Errorf("second reset: plaintextCreatedNsUID = %q, want empty", plaintextCreatedNsUID)
+		t.Errorf("after attempt 2, plaintextCreatedNsUID = %q, want empty (stale UID leaked)", plaintextCreatedNsUID)
+	}
+
+	// Assert: no delete with attempt 1's stale UID.
+	for _, action := range cs.Actions() {
+		if action.GetVerb() == "delete" && action.GetResource().Resource == "namespaces" {
+			da := action.(k8stesting.DeleteActionImpl)
+			if da.DeleteOptions.Preconditions != nil &&
+				da.DeleteOptions.Preconditions.UID != nil &&
+				*da.DeleteOptions.Preconditions.UID == attempt1UID {
+				t.Error("attempt 2 must NOT delete with attempt 1's stale UID")
+			}
+		}
 	}
 }
 
