@@ -41,6 +41,11 @@ import (
 
 var ProducerNamespace = pkg.PtpNamespace
 
+// plaintextCreatedNsUID holds the UID of the namespace created by the
+// plaintext CreateConsumerApp. Used by DeployConsumer for UID-preconditioned
+// rollback. Empty if the namespace was not created by this call (AlreadyExists).
+var plaintextCreatedNsUID types.UID
+
 const (
 	// ConsumerNamespacePlaintext is the consumer namespace for plaintext mode.
 	ConsumerNamespacePlaintext    = "ptp-event-framework-test"
@@ -387,6 +392,7 @@ func CreateConsumerApp(nodeNameFull string) (err error) {
 	}
 
 	ptNS := &corev1.Namespace{ObjectMeta: v1.ObjectMeta{Name: ConsumerNamespace, Labels: labels}}
+	plaintextCreatedNsUID = "" // reset before each attempt
 	createdNS, createErr := testclient.Client.CoreV1().Namespaces().Create(
 		context.TODO(), ptNS, v1.CreateOptions{})
 	if createErr != nil {
@@ -394,7 +400,9 @@ func CreateConsumerApp(nodeNameFull string) (err error) {
 			return fmt.Errorf("could not create namespace=%s: %w", ConsumerNamespace, createErr)
 		}
 		// AlreadyExists => not ours, no rollback needed.
+		plaintextCreatedNsUID = ""
 	} else {
+		plaintextCreatedNsUID = createdNS.UID
 		logrus.Infof("Created plaintext consumer namespace %s (UID %s)", ConsumerNamespace, createdNS.UID)
 	}
 
@@ -433,27 +441,13 @@ func DeployConsumer(nodeNameFull string) (cleanup func() error, err error) {
 	if Secured() {
 		return DeploySecuredConsumer(nodeNameFull)
 	}
-	// Track namespace UID from before setup so rollback can use a UID
-	// precondition (never delete a namespace this attempt didn't create).
-	// AlreadyExists = not created by us → no rollback.
-	var nsUIDBeforeSetup types.UID
-	if ns, getErr := testclient.Client.CoreV1().Namespaces().Get(
-		context.TODO(), ConsumerNamespace, metav1.GetOptions{}); getErr == nil {
-		nsUIDBeforeSetup = ns.UID
-	} else if !kerrors.IsNotFound(getErr) {
-		return nop, fmt.Errorf("plaintext namespace pre-check: %w", getErr)
-	}
-
 	if err := CreateConsumerApp(nodeNameFull); err != nil {
-		// Roll back namespace if this attempt created it (UID changed or
-		// it didn't exist before).
-		ns, getErr := testclient.Client.CoreV1().Namespaces().Get(
-			context.TODO(), ConsumerNamespace, metav1.GetOptions{})
-		if getErr != nil && !kerrors.IsNotFound(getErr) {
-			return nop, errors.Join(err, fmt.Errorf("plaintext namespace rollback GET: %w", getErr))
-		}
-		if getErr == nil && ns.UID != nsUIDBeforeSetup {
-			uid := ns.UID
+		// Roll back namespace if this attempt created it. The UID is
+		// recorded directly from the Create result by CreateConsumerApp
+		// (no later GET needed). AlreadyExists sets the UID to empty
+		// (not ours, no rollback).
+		if plaintextCreatedNsUID != "" {
+			uid := plaintextCreatedNsUID
 			delErr := testclient.Client.CoreV1().Namespaces().Delete(
 				context.TODO(), ConsumerNamespace, metav1.DeleteOptions{
 					Preconditions: &metav1.Preconditions{UID: &uid},

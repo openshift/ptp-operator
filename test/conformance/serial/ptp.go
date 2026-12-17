@@ -1695,18 +1695,20 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				} else {
 					consumerCleanup, err = event.DeployConsumer(nodeName)
 				}
-				if err != nil {
-					if event.Secured() {
-						Fail(fmt.Sprintf("Consumer app setup failed (secured mode must not skip): %v", err))
-					}
-					Skip(fmt.Sprintf("Consumer app setup failed: %v", err))
-				}
+				// Register cleanup BEFORE checking the error so a failed
+				// rollback can be retried at teardown.
 				DeferCleanup(func() error {
 					if event.PubSub != nil {
 						event.PubSub.Close()
 					}
 					return consumerCleanup()
 				})
+				if err != nil {
+					if event.Secured() {
+						Fail(fmt.Sprintf("Consumer app setup failed (secured mode must not skip): %v", err))
+					}
+					Skip(fmt.Sprintf("Consumer app setup failed: %v", err))
+				}
 				// v2 exposes a publisher health endpoint to poll; v1 readiness
 				// was handled above.
 				if apiVersion != 1 {
@@ -2297,18 +2299,18 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
 				Expect(nodeName).ToNot(BeEmpty(), "clock-under-test pod node is empty")
 				consumerCleanup, deployErr := event.DeployConsumer(nodeName)
-				if deployErr != nil {
-					if event.Secured() {
-						Fail(fmt.Sprintf("Consumer app setup failed (secured mode must not skip): %v", deployErr))
-					}
-					Skip(fmt.Sprintf("Consumer app setup failed: %v", deployErr))
-				}
 				DeferCleanup(func() error {
 					if event.PubSub != nil {
 						event.PubSub.Close()
 					}
 					return consumerCleanup()
 				})
+				if deployErr != nil {
+					if event.Secured() {
+						Fail(fmt.Sprintf("Consumer app setup failed (secured mode must not skip): %v", deployErr))
+					}
+					Skip(fmt.Sprintf("Consumer app setup failed: %v", deployErr))
+				}
 				time.Sleep(10 * time.Second)
 				event.InitPubSub()
 				term, monErr := event.MonitorPodLogsRegex(context.Background())
@@ -3546,6 +3548,12 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				Expect(nodeName).ToNot(BeEmpty(), "clock-under-test pod node is empty")
 				By("Deploy consumer app for event API v2")
 				consumerCleanup, deployErr := event.DeployConsumer(nodeName)
+				DeferCleanup(func() error {
+					if event.PubSub != nil {
+						event.PubSub.Close()
+					}
+					return consumerCleanup()
+				})
 				if deployErr != nil {
 					if event.Secured() {
 						Fail(fmt.Sprintf("Consumer app setup failed (secured mode must not skip): %v", deployErr))
@@ -3556,13 +3564,6 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				time.Sleep(10 * time.Second)
 				// Initialize pub/sub
 				event.InitPubSub()
-				// Ensure cleanup regardless of test outcome
-				DeferCleanup(func() error {
-					if event.PubSub != nil {
-						event.PubSub.Close()
-					}
-					return consumerCleanup()
-				})
 
 				By("Subscribe to GM change events and start log monitor")
 				const incomingEventsBuffer = 100

@@ -1063,17 +1063,14 @@ var newCleanupActionsForBuild = func(cs kubernetes.Interface, ns, podName string
 // It delegates to BuildCleanupFunc (the tested factory) so the
 // production callback IS the same path the unit tests exercise.
 func buildSecuredCleanup(origPubSecret *corev1.Secret, origPubCACM *corev1.ConfigMap, podUID *types.UID) func() error {
-	// Copy the fixture state into a closure-owned variable so each
-	// cleanup owns its own state, independent of the package-level
-	// activeFixture. ProvisionSecuredCerts writes to activeFixture
-	// during setup; buildSecuredCleanup snapshots it here.
-	var fix securedFixtureState
-	fixValid := activeFixture != nil
-	if fixValid {
-		fix = *activeFixture
-	}
+	// Share the SAME *securedFixtureState pointer that
+	// DeploySecuredConsumer allocated and that ProvisionSecuredCerts
+	// writes to during setup. This way mutations recorded during
+	// provisioning (pubSecret.mutated, pubCACM.mutated, etc.) are
+	// visible to the cleanup closure without copying.
+	fix := activeFixture // pointer, not struct copy
 	return func() error {
-		if !fixValid {
+		if fix == nil {
 			return nil
 		}
 		// Wait for any pending probe pods before releasing dependencies.
@@ -1089,19 +1086,14 @@ func buildSecuredCleanup(origPubSecret *corev1.Secret, origPubCACM *corev1.Confi
 		if podUID != nil {
 			uid = *podUID
 		}
-		// Temporarily set activeFixture to the closure-owned copy so
-		// restoreOrDeletePublisherInputWithClient sees our state.
-		activeFixture = &fix
+		// Point activeFixture at our state so
+		// restoreOrDeletePublisherInputWithClient sees it.
+		activeFixture = fix
 		actions := newCleanupActionsForBuild(
 			client.Client, ConsumerNamespace, ConsumerPodName, uid,
 			origPubSecret, origPubCACM)
 		err := BuildCleanupFunc(actions)()
 		if err == nil {
-			fixValid = false
-			activeFixture = nil
-		} else {
-			// Capture mutations back from the global pointer.
-			fix = *activeFixture
 			activeFixture = nil
 		}
 		return err
@@ -1157,16 +1149,19 @@ func restoreOrDeletePublisherInputWithClient(cs kubernetes.Interface, ctx contex
 		} else if existing.ResourceVersion != activeFixture.pubSecret.lastWriteRV {
 			errs = append(errs, fmt.Errorf("publisher Secret %s updated by someone else after fixture write (RV %s != %s)",
 				publisherClientCertsSecret, existing.ResourceVersion, activeFixture.pubSecret.lastWriteRV))
-		} else if err := cs.CoreV1().Secrets(ProducerNamespace).Delete(ctx, publisherClientCertsSecret, metav1.DeleteOptions{
-			Preconditions: &metav1.Preconditions{UID: &uid},
-		}); err != nil && !kerrors.IsNotFound(err) {
-			if kerrors.IsConflict(err) {
-				errs = append(errs, fmt.Errorf("publisher Secret replaced by another component (UID mismatch)"))
-			} else {
-				errs = append(errs, fmt.Errorf("delete publisher Secret: %w", err))
-			}
 		} else {
-			activeFixture.pubSecret = pubInputState{}
+			rv := activeFixture.pubSecret.lastWriteRV
+			if err := cs.CoreV1().Secrets(ProducerNamespace).Delete(ctx, publisherClientCertsSecret, metav1.DeleteOptions{
+				Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv},
+			}); err != nil && !kerrors.IsNotFound(err) {
+				if kerrors.IsConflict(err) {
+					errs = append(errs, fmt.Errorf("publisher Secret %s modified between check and delete (Conflict)", publisherClientCertsSecret))
+				} else {
+					errs = append(errs, fmt.Errorf("delete publisher Secret: %w", err))
+				}
+			} else {
+				activeFixture.pubSecret = pubInputState{}
+			}
 		}
 	} else if origSecret != nil {
 		// Fixture updated a pre-existing Secret — restore from snapshot.
@@ -1210,16 +1205,19 @@ func restoreOrDeletePublisherInputWithClient(cs kubernetes.Interface, ctx contex
 		} else if existingCM.ResourceVersion != activeFixture.pubCACM.lastWriteRV {
 			errs = append(errs, fmt.Errorf("publisher CA ConfigMap %s updated by someone else after fixture write (RV %s != %s)",
 				publisherClientCAConfigMap, existingCM.ResourceVersion, activeFixture.pubCACM.lastWriteRV))
-		} else if err := cs.CoreV1().ConfigMaps(ProducerNamespace).Delete(ctx, publisherClientCAConfigMap, metav1.DeleteOptions{
-			Preconditions: &metav1.Preconditions{UID: &uid},
-		}); err != nil && !kerrors.IsNotFound(err) {
-			if kerrors.IsConflict(err) {
-				errs = append(errs, fmt.Errorf("publisher CA ConfigMap replaced by another component (UID mismatch)"))
-			} else {
-				errs = append(errs, fmt.Errorf("delete publisher CA ConfigMap: %w", err))
-			}
 		} else {
-			activeFixture.pubCACM = pubInputState{}
+			rv := activeFixture.pubCACM.lastWriteRV
+			if err := cs.CoreV1().ConfigMaps(ProducerNamespace).Delete(ctx, publisherClientCAConfigMap, metav1.DeleteOptions{
+				Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv},
+			}); err != nil && !kerrors.IsNotFound(err) {
+				if kerrors.IsConflict(err) {
+					errs = append(errs, fmt.Errorf("publisher CA ConfigMap %s modified between check and delete (Conflict)", publisherClientCAConfigMap))
+				} else {
+					errs = append(errs, fmt.Errorf("delete publisher CA ConfigMap: %w", err))
+				}
+			} else {
+				activeFixture.pubCACM = pubInputState{}
+			}
 		}
 	} else if origCM != nil {
 		existing, err := cs.CoreV1().ConfigMaps(ProducerNamespace).Get(ctx, publisherClientCAConfigMap, metav1.GetOptions{})
