@@ -18,6 +18,7 @@ package v1
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -29,6 +30,7 @@ import (
 	"github.com/k8snetworkplumbingwg/ptp-operator/pkg/names"
 	"github.com/sirupsen/logrus"
 	corev1 "k8s.io/api/core/v1"
+	v1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -226,6 +228,19 @@ func (r *PtpConfig) validate() error {
 			}
 		}
 
+		// Validate e810 plugin
+		if e810Plugin, ok := profile.Plugins["e810"]; ok {
+			if err := validateNICPlugin(e810Plugin); err != nil {
+				return fmt.Errorf("failed to validate e810 plugin: %w", err)
+			}
+		}
+		// Validate e825 plugin
+		if e825Plugin, ok := profile.Plugins["e825"]; ok {
+			if err := validateNICPlugin(e825Plugin); err != nil {
+				return fmt.Errorf("failed to validate e825 plugin: %w", err)
+			}
+		}
+
 		// validate secret-related settings for this profile
 		saFilePath, err := getSaFileFromPtp4lConf(conf)
 		if err != nil {
@@ -413,6 +428,50 @@ func validateInterfaceSppInSecret(conf *Ptp4lConf, secretName string, secretKey 
 		// Validate that this spp exists in the secret
 		if err := validateSppInSecretKey(sppValue, secretName, secretKey); err != nil {
 			return fmt.Errorf("interface %s: %w", sectionName, err)
+		}
+	}
+	return nil
+}
+
+// validateNICPlugin validates the network card plugin JSON values. It can be
+// used to validate E810 plugin and E825 plugin. Currently it only validates
+// the CFG-MSG argument for ublx tool.
+func validateNICPlugin(pluginJSON *v1.JSON) error {
+	if pluginJSON == nil {
+		return nil
+	}
+
+	var plugin struct {
+		UblxCmds []struct {
+			Args []string `json:"args"`
+		} `json:"ublxCmds"`
+	}
+
+	if err := json.Unmarshal(pluginJSON.Raw, &plugin); err != nil {
+		return fmt.Errorf("failed to parse NIC plugin JSON: %w", err)
+	}
+
+	for _, cmd := range plugin.UblxCmds {
+		for _, arg := range cmd.Args {
+			if !strings.HasPrefix(arg, "CFG-MSG,") {
+				continue
+			}
+
+			parts := strings.Split(arg, ",")
+			if len(parts) != 4 {
+				return fmt.Errorf("CFG-MSG %q must have exactly 3 numeric fields: CFG-MSG,<class>,<id>,<rate>", arg)
+			}
+
+			fieldNames := []string{"class", "id", "rate"}
+			for i, name := range fieldNames {
+				val, err := strconv.Atoi(parts[i+1])
+				if err != nil {
+					return fmt.Errorf("CFG-MSG invalid %q: value %q is not a valid integer", name, parts[i+1])
+				}
+				if val < 0 || val > 255 {
+					return fmt.Errorf("CFG-MSG invalid %q: value %d must be in range 0-255", name, val)
+				}
+			}
 		}
 	}
 	return nil
