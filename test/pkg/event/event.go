@@ -438,6 +438,9 @@ func CreateConsumerApp(nodeNameFull string) (err error) {
 // CreateConsumerApp and the cleanup deletes the consumer namespace.
 func DeployConsumer(nodeNameFull string) (cleanup func() error, err error) {
 	nop := func() error { return nil }
+	// Reset per-attempt state so a stale UID from an earlier attempt
+	// never leaks into this attempt's rollback.
+	plaintextCreatedNsUID = ""
 	if Secured() {
 		return DeploySecuredConsumer(nodeNameFull)
 	}
