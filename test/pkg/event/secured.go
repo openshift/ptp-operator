@@ -685,11 +685,15 @@ func createConsumerAuthDelegator() error {
 }
 
 // deleteConsumerAuthDelegator removes the test-owned auth-delegator
-// ClusterRoleBinding. It is a no-op if the binding does not exist or
-// does not carry the test-owner label.
+// ClusterRoleBinding using the global client.
 func deleteConsumerAuthDelegator() error {
+	return deleteConsumerAuthDelegatorWithClient(client.Client)
+}
+
+// deleteConsumerAuthDelegatorWithClient is the injectable version.
+func deleteConsumerAuthDelegatorWithClient(cs kubernetes.Interface) error {
 	ctx := context.TODO()
-	existing, err := client.Client.RbacV1().ClusterRoleBindings().Get(ctx, consumerAuthDelegatorCRB, metav1.GetOptions{})
+	existing, err := cs.RbacV1().ClusterRoleBindings().Get(ctx, consumerAuthDelegatorCRB, metav1.GetOptions{})
 	if kerrors.IsNotFound(err) {
 		return nil
 	}
@@ -701,7 +705,7 @@ func deleteConsumerAuthDelegator() error {
 		return nil
 	}
 	uid := existing.UID
-	delErr := client.Client.RbacV1().ClusterRoleBindings().Delete(ctx, consumerAuthDelegatorCRB, metav1.DeleteOptions{
+	delErr := cs.RbacV1().ClusterRoleBindings().Delete(ctx, consumerAuthDelegatorCRB, metav1.DeleteOptions{
 		Preconditions: &metav1.Preconditions{UID: &uid},
 	})
 	if delErr != nil && !kerrors.IsNotFound(delErr) && !kerrors.IsConflict(delErr) {
@@ -1022,20 +1026,16 @@ func (a *prodCleanupActions) ReleaseClusterResources() error {
 	if resErrs := deleteTestOwnedNonPodsWithClient(a.cs, a.ns); len(resErrs) > 0 {
 		errs = append(errs, resErrs...)
 	}
-	// Cluster-scoped operations (CRB, publisher inputs, namespace) use
-	// the global test client. Skip them when running under a unit-test
-	// fake — the global client's kubernetes.Interface is nil when the
-	// test framework is not initialized against a real cluster.
-	if client.Client != nil && client.Client.Interface != nil {
-		if crbErr := deleteConsumerAuthDelegator(); crbErr != nil {
-			errs = append(errs, crbErr)
-		}
-		if restoreErrs := restoreOrDeletePublisherInputWithClient(a.cs, ctx, a.origPubSecret, a.origPubCACM); len(restoreErrs) > 0 {
-			errs = append(errs, restoreErrs...)
-		}
-		if nsErr := deleteSecuredNamespace(); nsErr != nil {
-			errs = append(errs, nsErr)
-		}
+	// All operations route through the injected clientset so unit tests
+	// with fake.NewSimpleClientset exercise the full release path.
+	if crbErr := deleteConsumerAuthDelegatorWithClient(a.cs); crbErr != nil {
+		errs = append(errs, crbErr)
+	}
+	if restoreErrs := restoreOrDeletePublisherInputWithClient(a.cs, ctx, a.origPubSecret, a.origPubCACM); len(restoreErrs) > 0 {
+		errs = append(errs, restoreErrs...)
+	}
+	if nsErr := deleteSecuredNamespaceWithClient(a.cs); nsErr != nil {
+		errs = append(errs, nsErr)
 	}
 	return errors.Join(errs...)
 }
@@ -1049,16 +1049,31 @@ func BuildCleanupFunc(actions CleanupActions) func() error {
 	}
 }
 
+// newCleanupActionsForBuild is the factory used by buildSecuredCleanup
+// to construct CleanupActions. Tests override it to inject fakes so they
+// can drive the exact production callback (buildSecuredCleanup) directly.
+// Default: NewProdCleanupActions.
+var newCleanupActionsForBuild = func(cs kubernetes.Interface, ns, podName string, podUID types.UID,
+	origPubSecret *corev1.Secret, origPubCACM *corev1.ConfigMap) CleanupActions {
+	return NewProdCleanupActions(cs, ns, podName, podUID, origPubSecret, origPubCACM)
+}
+
 // buildSecuredCleanup builds a cleanup function that tears down secured
 // consumer resources and restores any pre-existing publisher inputs.
 // It delegates to BuildCleanupFunc (the tested factory) so the
 // production callback IS the same path the unit tests exercise.
 func buildSecuredCleanup(origPubSecret *corev1.Secret, origPubCACM *corev1.ConfigMap, podUID *types.UID) func() error {
-	// Capture the fixture state pointer — the closure sees mutations
-	// made during setup (probe UIDs, mutation flags, etc.).
-	fix := activeFixture
+	// Copy the fixture state into a closure-owned variable so each
+	// cleanup owns its own state, independent of the package-level
+	// activeFixture. ProvisionSecuredCerts writes to activeFixture
+	// during setup; buildSecuredCleanup snapshots it here.
+	var fix securedFixtureState
+	fixValid := activeFixture != nil
+	if fixValid {
+		fix = *activeFixture
+	}
 	return func() error {
-		if fix == nil {
+		if !fixValid {
 			return nil
 		}
 		// Wait for any pending probe pods before releasing dependencies.
@@ -1074,12 +1089,20 @@ func buildSecuredCleanup(origPubSecret *corev1.Secret, origPubCACM *corev1.Confi
 		if podUID != nil {
 			uid = *podUID
 		}
-		actions := NewProdCleanupActions(
+		// Temporarily set activeFixture to the closure-owned copy so
+		// restoreOrDeletePublisherInputWithClient sees our state.
+		activeFixture = &fix
+		actions := newCleanupActionsForBuild(
 			client.Client, ConsumerNamespace, ConsumerPodName, uid,
 			origPubSecret, origPubCACM)
 		err := BuildCleanupFunc(actions)()
 		if err == nil {
-			activeFixture = nil // cleanup succeeded — release state
+			fixValid = false
+			activeFixture = nil
+		} else {
+			// Capture mutations back from the global pointer.
+			fix = *activeFixture
+			activeFixture = nil
 		}
 		return err
 	}
@@ -1234,14 +1257,17 @@ func restoreOrDeletePublisherInputWithClient(cs kubernetes.Interface, ctx contex
 // (UID precondition) or removes test-labelled resources if the namespace
 // is shared. Resets ConsumerNamespace and securedNsUID.
 func deleteSecuredNamespace() error {
+	return deleteSecuredNamespaceWithClient(client.Client)
+}
+
+// deleteSecuredNamespaceWithClient is the injectable version for testing.
+func deleteSecuredNamespaceWithClient(cs kubernetes.Interface) error {
 	defer func() {
 		ConsumerNamespace = ConsumerNamespacePlaintext
 		securedNsUID = ""
 	}()
 
-	// Direct GET instead of IsPresent so non-NotFound errors (network
-	// failures) are surfaced rather than treated as "namespace absent".
-	_, getErr := client.Client.CoreV1().Namespaces().Get(context.TODO(), ConsumerNamespace, metav1.GetOptions{})
+	_, getErr := cs.CoreV1().Namespaces().Get(context.TODO(), ConsumerNamespace, metav1.GetOptions{})
 	if kerrors.IsNotFound(getErr) {
 		return nil
 	}
@@ -1251,7 +1277,7 @@ func deleteSecuredNamespace() error {
 
 	if securedNsUID != "" {
 		uid := securedNsUID
-		err := client.Client.CoreV1().Namespaces().Delete(context.TODO(),
+		err := cs.CoreV1().Namespaces().Delete(context.TODO(),
 			ConsumerNamespace, metav1.DeleteOptions{
 				Preconditions: &metav1.Preconditions{UID: &uid},
 			})
@@ -1264,7 +1290,8 @@ func deleteSecuredNamespace() error {
 			}
 		}
 	} else {
-		if errs := deleteTestOwnedNonPods(ConsumerNamespace); len(errs) > 0 {
+		// Shared namespace: only delete test-owned non-pod resources.
+		if errs := deleteTestOwnedNonPodsWithClient(cs, ConsumerNamespace); len(errs) > 0 {
 			return fmt.Errorf("secured ns cleanup: %v", errs)
 		}
 	}

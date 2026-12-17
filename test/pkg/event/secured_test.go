@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	k8stesting "k8s.io/client-go/testing"
 
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -1218,4 +1219,336 @@ func TestRollbackRetry(t *testing.T) {
 			t.Errorf("nopCleanup should return nil: %v", retryErr)
 		}
 	})
+}
+
+// TestBuildSecuredCleanupDirect tests the actual buildSecuredCleanup
+// function via the newCleanupActionsForBuild injection seam (D5).
+func TestBuildSecuredCleanupDirect(t *testing.T) {
+	t.Run("late UID: pod delete uses UID set after build", func(t *testing.T) {
+		var captured fakeCleanupActions
+		orig := newCleanupActionsForBuild
+		defer func() { newCleanupActionsForBuild = orig }()
+		newCleanupActionsForBuild = func(_ kubernetes.Interface, _, _ string, podUID types.UID,
+			_ *corev1.Secret, _ *corev1.ConfigMap) CleanupActions {
+			captured = fakeCleanupActions{podCreated: podUID != ""}
+			return &captured
+		}
+		activeFixture = &securedFixtureState{}
+		uid := types.UID("")
+		callback := buildSecuredCleanup(nil, nil, &uid)
+		uid = "test-pod-uid-123"
+		err := callback()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !captured.deletePodCalled {
+			t.Error("pod delete should be called with late-set UID")
+		}
+		if !captured.releaseCalled {
+			t.Error("release should be called")
+		}
+	})
+
+	t.Run("empty UID: no pod delete, release still runs", func(t *testing.T) {
+		var captured fakeCleanupActions
+		orig := newCleanupActionsForBuild
+		defer func() { newCleanupActionsForBuild = orig }()
+		newCleanupActionsForBuild = func(_ kubernetes.Interface, _, _ string, podUID types.UID,
+			_ *corev1.Secret, _ *corev1.ConfigMap) CleanupActions {
+			captured = fakeCleanupActions{podCreated: podUID != ""}
+			return &captured
+		}
+		activeFixture = &securedFixtureState{}
+		uid := types.UID("")
+		callback := buildSecuredCleanup(nil, nil, &uid)
+		// Don't set UID — stays empty.
+		err := callback()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if captured.deletePodCalled {
+			t.Error("pod delete should NOT be called with empty UID")
+		}
+		if !captured.releaseCalled {
+			t.Error("release should still be called")
+		}
+	})
+
+	t.Run("termination error: error returned, no release", func(t *testing.T) {
+		var captured fakeCleanupActions
+		orig := newCleanupActionsForBuild
+		defer func() { newCleanupActionsForBuild = orig }()
+		newCleanupActionsForBuild = func(_ kubernetes.Interface, _, _ string, podUID types.UID,
+			_ *corev1.Secret, _ *corev1.ConfigMap) CleanupActions {
+			captured = fakeCleanupActions{
+				podCreated: podUID != "",
+				waitErr:    fmt.Errorf("pod stuck"),
+			}
+			return &captured
+		}
+		activeFixture = &securedFixtureState{}
+		uid := types.UID("some-uid")
+		callback := buildSecuredCleanup(nil, nil, &uid)
+		err := callback()
+		if err == nil {
+			t.Fatal("expected error from termination wait")
+		}
+		if captured.releaseCalled {
+			t.Error("release should NOT be called on termination failure")
+		}
+	})
+}
+
+// TestSharedNamespaceRelease exercises the shared-namespace path in
+// ReleaseClusterResources with an injected clientset (D6). No namespace
+// delete should happen for a shared namespace (securedNsUID == "").
+func TestSharedNamespaceRelease(t *testing.T) {
+	ns := "test-cloud-events"
+	podName := "consumer"
+
+	testOwnedSA := &corev1.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "consumer-sa", Namespace: ns, UID: "sa-uid-1",
+			Labels: map[string]string{testOwnerLabel: testOwnerValue},
+		},
+	}
+	unownedSA := &corev1.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "other-sa", Namespace: ns, UID: "sa-uid-2",
+		},
+	}
+	nsObj := &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{Name: ns, UID: "ns-uid-1"},
+	}
+
+	cs := fake.NewSimpleClientset(testOwnedSA, unownedSA, nsObj)
+
+	// Set shared namespace state (securedNsUID == "").
+	oldNS := ConsumerNamespace
+	oldUID := securedNsUID
+	ConsumerNamespace = ns
+	securedNsUID = "" // shared
+	defer func() {
+		ConsumerNamespace = oldNS
+		securedNsUID = oldUID
+	}()
+
+	activeFixture = &securedFixtureState{}
+	a := NewProdCleanupActions(cs, ns, podName, "", nil, nil)
+	if err := RunSecuredCleanup(a); err != nil {
+		t.Fatalf("RunSecuredCleanup: %v", err)
+	}
+
+	// Test-owned SA should be deleted.
+	_, err := cs.CoreV1().ServiceAccounts(ns).Get(context.TODO(), "consumer-sa", metav1.GetOptions{})
+	if !kerrors.IsNotFound(err) {
+		t.Error("test-owned SA should be deleted")
+	}
+
+	// Unowned SA should survive.
+	_, err = cs.CoreV1().ServiceAccounts(ns).Get(context.TODO(), "other-sa", metav1.GetOptions{})
+	if err != nil {
+		t.Errorf("unowned SA should survive: %v", err)
+	}
+
+	// Namespace should NOT be deleted (shared).
+	_, err = cs.CoreV1().Namespaces().Get(context.TODO(), ns, metav1.GetOptions{})
+	if err != nil {
+		t.Errorf("namespace should survive for shared ns: %v", err)
+	}
+}
+
+// TestInputModifiedAfterFixtureWrite verifies that cleanup detects when
+// a publisher input was modified by someone else after the fixture wrote
+// it (D7: RV mismatch).
+func TestInputModifiedAfterFixtureWrite(t *testing.T) {
+	t.Run("Secret created by fixture, RV changed: no delete, error returned", func(t *testing.T) {
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "ptp-event-publisher-client-tls", Namespace: "openshift-ptp",
+				UID: "secret-uid", ResourceVersion: "99", // different from fixture's "1"
+			},
+		}
+		cs := fake.NewSimpleClientset(secret)
+		activeFixture = &securedFixtureState{
+			pubSecret: pubInputState{mutated: true, created: true,
+				lastWriteUID: "secret-uid", lastWriteRV: "1"},
+		}
+		errs := restoreOrDeletePublisherInputWithClient(cs, context.TODO(), nil, nil)
+		if len(errs) == 0 {
+			t.Fatal("expected error for RV mismatch")
+		}
+		found := false
+		for _, e := range errs {
+			if strings.Contains(e.Error(), "updated by someone else") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("error should mention 'updated by someone else': %v", errs)
+		}
+		// Secret should NOT be deleted.
+		_, getErr := cs.CoreV1().Secrets("openshift-ptp").Get(context.TODO(),
+			"ptp-event-publisher-client-tls", metav1.GetOptions{})
+		if getErr != nil {
+			t.Error("secret should NOT be deleted on RV mismatch")
+		}
+	})
+
+	t.Run("Secret updated by fixture, RV changed: no restore, error returned", func(t *testing.T) {
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "ptp-event-publisher-client-tls", Namespace: "openshift-ptp",
+				UID: "secret-uid", ResourceVersion: "99",
+			},
+			Data: map[string][]byte{"tls.crt": []byte("modified")},
+		}
+		origSecret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "ptp-event-publisher-client-tls", UID: "secret-uid",
+			},
+			Data: map[string][]byte{"tls.crt": []byte("original")},
+		}
+		cs := fake.NewSimpleClientset(secret)
+		activeFixture = &securedFixtureState{
+			pubSecret: pubInputState{mutated: true, created: false,
+				lastWriteUID: "secret-uid", lastWriteRV: "1"},
+		}
+		errs := restoreOrDeletePublisherInputWithClient(cs, context.TODO(), origSecret, nil)
+		if len(errs) == 0 {
+			t.Fatal("expected error for RV mismatch on restore")
+		}
+		found := false
+		for _, e := range errs {
+			if strings.Contains(e.Error(), "modified since fixture write") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("error should mention 'modified since fixture write': %v", errs)
+		}
+		// Data should NOT be overwritten.
+		s, _ := cs.CoreV1().Secrets("openshift-ptp").Get(context.TODO(),
+			"ptp-event-publisher-client-tls", metav1.GetOptions{})
+		if s != nil && string(s.Data["tls.crt"]) != "modified" {
+			t.Error("secret data should NOT be overwritten on RV mismatch")
+		}
+	})
+
+	t.Run("ConfigMap created by fixture, RV changed: no delete, error returned", func(t *testing.T) {
+		cm := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "ptp-event-publisher-client-ca", Namespace: "openshift-ptp",
+				UID: "cm-uid", ResourceVersion: "99",
+			},
+		}
+		cs := fake.NewSimpleClientset(cm)
+		activeFixture = &securedFixtureState{
+			pubCACM: pubInputState{mutated: true, created: true,
+				lastWriteUID: "cm-uid", lastWriteRV: "1"},
+		}
+		errs := restoreOrDeletePublisherInputWithClient(cs, context.TODO(), nil, nil)
+		if len(errs) == 0 {
+			t.Fatal("expected error for ConfigMap RV mismatch")
+		}
+		found := false
+		for _, e := range errs {
+			if strings.Contains(e.Error(), "updated by someone else") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("error should mention 'updated by someone else': %v", errs)
+		}
+	})
+
+	t.Run("ConfigMap updated by fixture, RV changed: no restore, error returned", func(t *testing.T) {
+		cm := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "ptp-event-publisher-client-ca", Namespace: "openshift-ptp",
+				UID: "cm-uid", ResourceVersion: "99",
+			},
+			Data: map[string]string{"client-ca.crt": "modified"},
+		}
+		origCM := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "ptp-event-publisher-client-ca", UID: "cm-uid",
+			},
+			Data: map[string]string{"client-ca.crt": "original"},
+		}
+		cs := fake.NewSimpleClientset(cm)
+		activeFixture = &securedFixtureState{
+			pubCACM: pubInputState{mutated: true, created: false,
+				lastWriteUID: "cm-uid", lastWriteRV: "1"},
+		}
+		errs := restoreOrDeletePublisherInputWithClient(cs, context.TODO(), nil, origCM)
+		if len(errs) == 0 {
+			t.Fatal("expected error for ConfigMap RV mismatch on restore")
+		}
+		found := false
+		for _, e := range errs {
+			if strings.Contains(e.Error(), "modified since fixture write") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("error should mention 'modified since fixture write': %v", errs)
+		}
+	})
+}
+
+// TestRollbackRetryWithFakeClientset verifies that a transient restore
+// error on the first cleanup call leaves the pending state, and the
+// second call retries only the pending input and succeeds (D8).
+func TestRollbackRetryWithFakeClientset(t *testing.T) {
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "ptp-event-publisher-client-tls", Namespace: "openshift-ptp",
+			UID: "s-uid", ResourceVersion: "1",
+		},
+		Data: map[string][]byte{"tls.crt": []byte("test-data")},
+	}
+	origSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "ptp-event-publisher-client-tls", UID: "s-uid",
+		},
+		Data: map[string][]byte{"tls.crt": []byte("original")},
+	}
+
+	cs := fake.NewSimpleClientset(secret)
+
+	// First call: inject a transient Update error.
+	callCount := 0
+	cs.PrependReactor("update", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		callCount++
+		if callCount == 1 {
+			return true, nil, fmt.Errorf("transient network error")
+		}
+		return false, nil, nil // let default handle subsequent calls
+	})
+
+	activeFixture = &securedFixtureState{
+		pubSecret: pubInputState{mutated: true, created: false,
+			lastWriteUID: "s-uid", lastWriteRV: "1"},
+	}
+
+	// First call: should fail on the transient error.
+	errs1 := restoreOrDeletePublisherInputWithClient(cs, context.TODO(), origSecret, nil)
+	if len(errs1) == 0 {
+		t.Fatal("first call should fail with transient error")
+	}
+	// pubSecret should still be mutated (not cleared).
+	if !activeFixture.pubSecret.mutated {
+		t.Error("pubSecret.mutated should still be true after failed restore")
+	}
+
+	// Second call: transient error resolved, should succeed.
+	errs2 := restoreOrDeletePublisherInputWithClient(cs, context.TODO(), origSecret, nil)
+	if len(errs2) > 0 {
+		t.Fatalf("second call should succeed: %v", errs2)
+	}
+	// pubSecret should be cleared now.
+	if activeFixture.pubSecret.mutated {
+		t.Error("pubSecret.mutated should be false after successful restore")
+	}
 }
