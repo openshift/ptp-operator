@@ -264,9 +264,10 @@ func CreateConsumerAppWithSidecar(nodeNameFull string) (err error) {
 		"openshift.io/cluster-monitoring":                "true",
 	}
 	// create sidecar namespace
-	err = namespaces.Create(ConsumerNamespace, client.Client, labels)
-	if err != nil {
-		return fmt.Errorf("could not create namespace=%s, err=%s", ConsumerNamespace, err)
+	sidecarNS := &corev1.Namespace{ObjectMeta: v1.ObjectMeta{Name: ConsumerNamespace, Labels: labels}}
+	if _, createErr := testclient.Client.CoreV1().Namespaces().Create(
+		context.TODO(), sidecarNS, v1.CreateOptions{}); createErr != nil && !kerrors.IsAlreadyExists(createErr) {
+		return fmt.Errorf("could not create namespace=%s: %w", ConsumerNamespace, createErr)
 	}
 
 	err = CreateConsumerServiceAccount()
@@ -380,9 +381,10 @@ func CreateConsumerApp(nodeNameFull string) (err error) {
 		"openshift.io/cluster-monitoring":                "true",
 	}
 
-	err = namespaces.Create(ConsumerNamespace, client.Client, labels)
-	if err != nil {
-		return fmt.Errorf("could not create namespace=%s, err=%s", ConsumerNamespace, err)
+	ptNS := &corev1.Namespace{ObjectMeta: v1.ObjectMeta{Name: ConsumerNamespace, Labels: labels}}
+	if _, createErr := testclient.Client.CoreV1().Namespaces().Create(
+		context.TODO(), ptNS, v1.CreateOptions{}); createErr != nil && !kerrors.IsAlreadyExists(createErr) {
+		return fmt.Errorf("could not create namespace=%s: %w", ConsumerNamespace, createErr)
 	}
 
 	err = CreateConsumerServiceAccount()
@@ -422,10 +424,13 @@ func DeployConsumer(nodeNameFull string) (cleanup func() error, err error) {
 	}
 	// Track namespace UID from before setup so rollback can use a UID
 	// precondition (never delete a namespace this attempt didn't create).
+	// AlreadyExists = not created by us → no rollback.
 	var nsUIDBeforeSetup types.UID
 	if ns, getErr := testclient.Client.CoreV1().Namespaces().Get(
 		context.TODO(), ConsumerNamespace, metav1.GetOptions{}); getErr == nil {
 		nsUIDBeforeSetup = ns.UID
+	} else if !kerrors.IsNotFound(getErr) {
+		return nop, fmt.Errorf("plaintext namespace pre-check: %w", getErr)
 	}
 
 	if err := CreateConsumerApp(nodeNameFull); err != nil {
@@ -666,10 +671,19 @@ func CheckConsumerOAuthErrors() error {
 	if recheckPod.UID != origUID {
 		return fmt.Errorf("OAuth error check inconclusive: pod UID changed during inspection (was %s, now %s)", origUID, recheckPod.UID)
 	}
+	recheckFound := false
 	for _, cs := range recheckPod.Status.ContainerStatuses {
-		if cs.Name == ConsumerContainerName && cs.RestartCount != restartCount {
-			return fmt.Errorf("OAuth error check inconclusive: restartCount changed during inspection (was %d, now %d)", restartCount, cs.RestartCount)
+		if cs.Name == ConsumerContainerName {
+			recheckFound = true
+			if cs.RestartCount != restartCount {
+				return fmt.Errorf("OAuth error check inconclusive: restartCount changed during inspection (was %d, now %d)", restartCount, cs.RestartCount)
+			}
+			break
 		}
+	}
+	if !recheckFound {
+		return fmt.Errorf("OAuth error check inconclusive: consumer container %q status not found in recheck of pod %s/%s",
+			ConsumerContainerName, ConsumerNamespace, ConsumerPodName)
 	}
 	return nil
 }
@@ -986,12 +1000,12 @@ func collectDeleteErr(errs *[]error, err error) {
 }
 
 // deleteTestOwnedPods deletes only pods carrying the testOwnerLabel,
-// using per-object UID preconditions from the list result.
-func deleteTestOwnedPods(ns string) []error {
+// using per-object UID preconditions from the list result. Returns
+// errors and the names of pods that were targeted for deletion.
+func deleteTestOwnedPods(ns string) (deletedNames []string, errs []error) {
 	ctx := context.TODO()
 	sel := testOwnerLabel + "=" + testOwnerValue
 	opts := metav1.ListOptions{LabelSelector: sel}
-	var errs []error
 	if podList, err := testclient.Client.CoreV1().Pods(ns).List(ctx, opts); err != nil {
 		if !kerrors.IsNotFound(err) {
 			errs = append(errs, err)
@@ -999,9 +1013,10 @@ func deleteTestOwnedPods(ns string) []error {
 	} else {
 		for i := range podList.Items {
 			collectDeleteErr(&errs, testclient.Client.CoreV1().Pods(ns).Delete(ctx, podList.Items[i].Name, uidDeleteOpts(podList.Items[i].UID)))
+			deletedNames = append(deletedNames, podList.Items[i].Name)
 		}
 	}
-	return errs
+	return deletedNames, errs
 }
 
 // deleteTestOwnedNonPods deletes services, SAs, secrets and configmaps
@@ -1285,7 +1300,7 @@ func ParseCurrentStateResponse(output string) (httpStatus int, eventType string,
 // consumer's client cert/key, CA, and SA token — proving the authenticated
 // consumer-to-publisher CurrentState GET path works independently of push
 // delivery. The probe pod uses the cloud-event-proxy image which has curl.
-func VerifyCurrentStateGET(publisherPod *corev1.Pod, resourcePath, expectedEventType string) error {
+func VerifyCurrentStateGET(publisherPod *corev1.Pod, resourcePath, expectedEventType string) (returnErr error) {
 	nodeName := publisherPod.Spec.NodeName
 	if strings.Contains(nodeName, ".") {
 		nodeName = strings.SplitN(nodeName, ".", 2)[0]
@@ -1350,8 +1365,15 @@ func VerifyCurrentStateGET(publisherPod *corev1.Pod, resourcePath, expectedEvent
 	if createErr != nil {
 		return fmt.Errorf("create CurrentState probe pod: %w", createErr)
 	}
+	probeUID := podInstance.UID
 	defer func() {
-		_ = testclient.Client.CoreV1().Pods(ConsumerNamespace).Delete(ctx, csProbePod, metav1.DeleteOptions{})
+		delOpts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &probeUID}}
+		if delErr := testclient.Client.CoreV1().Pods(ConsumerNamespace).Delete(ctx, csProbePod, delOpts); delErr != nil && !kerrors.IsNotFound(delErr) && !kerrors.IsConflict(delErr) {
+			returnErr = errors.Join(returnErr, fmt.Errorf("delete currentstate-probe pod: %w", delErr))
+		}
+		if waitErr := waitForPodGoneByUID(ConsumerNamespace, csProbePod, probeUID, 30*time.Second); waitErr != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("wait for currentstate-probe termination: %w", waitErr))
+		}
 	}()
 
 	if err := pods.WaitForCondition(testclient.Client, podInstance, corev1.ContainersReady, corev1.ConditionTrue, 2*time.Minute); err != nil {

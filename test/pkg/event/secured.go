@@ -75,11 +75,27 @@ const SecuredConsumerNamespace = "cloud-events"
 // be removed.
 var securedNsUID types.UID
 
-// pubSecretMutated / pubCACMMutated track whether ProvisionSecuredCerts
-// actually wrote each publisher input. Cleanup only restores/deletes
-// inputs the fixture changed, leaving untouched ones alone on partial
-// provisioning failure.
-var pubSecretMutated, pubCACMMutated bool
+// pubInputState tracks whether each publisher input was Created (didn't
+// exist at snapshot time) or Updated (existed, overwritten), plus the
+// UID and resourceVersion of the fixture's last write. Cleanup uses
+// these to delete (Created) or restore (Updated) with UID/RV
+// preconditions, detecting replacements by another component.
+type pubInputState struct {
+	mutated      bool      // true if fixture wrote this input
+	created      bool      // true if fixture Created (vs Updated) it
+	lastWriteUID types.UID // UID of the object after the fixture's write
+	lastWriteRV  string    // resourceVersion of the object after the write
+}
+
+var pubSecretState, pubCACMState pubInputState
+
+// origPubSecretSnapshot and origPubCACMSnapshot are set by
+// DeploySecuredConsumer before calling ProvisionSecuredCerts so the
+// provisioning code can detect inputs that appeared between snapshot
+// and provision (AlreadyExists when snapshot is nil).
+var origPubSecretSnapshot, origPubCACMSnapshot *corev1.Secret // Secret used for both
+// origPubCACMSnapshotCM stores the ConfigMap snapshot specifically.
+var origPubCACMSnapshotCM *corev1.ConfigMap
 
 // Resources in the publisher namespace required for mTLS callbacks.
 const (
@@ -269,10 +285,17 @@ func ProvisionSecuredCerts(nodeNameFull string) error {
 		Type: corev1.SecretTypeTLS,
 		Data: map[string][]byte{"tls.crt": pubClientCert, "tls.key": pubClientKey},
 	}
-	pubSecretMutated = false
-	if _, err := client.Client.CoreV1().Secrets(ProducerNamespace).Create(ctx, pubSecret, metav1.CreateOptions{}); err != nil {
+	pubSecretState = pubInputState{}
+	if created, err := client.Client.CoreV1().Secrets(ProducerNamespace).Create(ctx, pubSecret, metav1.CreateOptions{}); err != nil {
 		if !kerrors.IsAlreadyExists(err) {
 			return fmt.Errorf("create publisher client cert: %w", err)
+		}
+		// AlreadyExists: if the Secret was absent at snapshot time, it
+		// appeared between snapshot and provision — original state is
+		// unknown, so refuse to modify it.
+		if origPubSecretSnapshot == nil {
+			return fmt.Errorf("publisher Secret %s appeared between snapshot and provision (AlreadyExists but absent at snapshot); original state unknown",
+				publisherClientCertsSecret)
 		}
 		// Read the existing Secret to preserve its type (immutable field).
 		existing, getErr := client.Client.CoreV1().Secrets(ProducerNamespace).Get(ctx, publisherClientCertsSecret, metav1.GetOptions{})
@@ -284,11 +307,14 @@ func ProvisionSecuredCerts(nodeNameFull string) error {
 			existing.Labels = map[string]string{}
 		}
 		existing.Labels[testOwnerLabel] = testOwnerValue
-		if _, err := client.Client.CoreV1().Secrets(ProducerNamespace).Update(ctx, existing, metav1.UpdateOptions{}); err != nil {
-			return fmt.Errorf("update publisher client cert: %w", err)
+		updated, updErr := client.Client.CoreV1().Secrets(ProducerNamespace).Update(ctx, existing, metav1.UpdateOptions{})
+		if updErr != nil {
+			return fmt.Errorf("update publisher client cert: %w", updErr)
 		}
+		pubSecretState = pubInputState{mutated: true, created: false, lastWriteUID: updated.UID, lastWriteRV: updated.ResourceVersion}
+	} else {
+		pubSecretState = pubInputState{mutated: true, created: true, lastWriteUID: created.UID, lastWriteRV: created.ResourceVersion}
 	}
-	pubSecretMutated = true
 
 	// Publish the consumer test CA so the operator can fold it into the
 	// publisher's trust bundle. The operator reads this as a ConfigMap
@@ -302,16 +328,37 @@ func ProvisionSecuredCerts(nodeNameFull string) error {
 		},
 		Data: map[string]string{"client-ca.crt": string(pki.caCertPEM)},
 	}
-	pubCACMMutated = false
-	if _, err := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Create(ctx, clientCACM, metav1.CreateOptions{}); err != nil {
+	pubCACMState = pubInputState{}
+	if created, err := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Create(ctx, clientCACM, metav1.CreateOptions{}); err != nil {
 		if !kerrors.IsAlreadyExists(err) {
 			return fmt.Errorf("create publisher client CA configmap: %w", err)
 		}
-		if _, err := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Update(ctx, clientCACM, metav1.UpdateOptions{}); err != nil {
-			return fmt.Errorf("update publisher client CA configmap: %w", err)
+		// AlreadyExists: if absent at snapshot time, it appeared between
+		// snapshot and provision — refuse to modify.
+		if origPubCACMSnapshotCM == nil {
+			return fmt.Errorf("publisher CA ConfigMap %s appeared between snapshot and provision (AlreadyExists but absent at snapshot); original state unknown",
+				publisherClientCAConfigMap)
 		}
+		existingCM, getErr := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Get(ctx, publisherClientCAConfigMap, metav1.GetOptions{})
+		if getErr != nil {
+			return fmt.Errorf("get existing publisher client CA configmap: %w", getErr)
+		}
+		if existingCM.Data == nil {
+			existingCM.Data = map[string]string{}
+		}
+		existingCM.Data["client-ca.crt"] = string(pki.caCertPEM)
+		if existingCM.Labels == nil {
+			existingCM.Labels = map[string]string{}
+		}
+		existingCM.Labels[testOwnerLabel] = testOwnerValue
+		updated, updErr := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Update(ctx, existingCM, metav1.UpdateOptions{})
+		if updErr != nil {
+			return fmt.Errorf("update publisher client CA configmap: %w", updErr)
+		}
+		pubCACMState = pubInputState{mutated: true, created: false, lastWriteUID: updated.UID, lastWriteRV: updated.ResourceVersion}
+	} else {
+		pubCACMState = pubInputState{mutated: true, created: true, lastWriteUID: created.UID, lastWriteRV: created.ResourceVersion}
 	}
-	pubCACMMutated = true
 
 	logrus.Info("Provisioned secured consumer certificates and publisher client identity")
 
@@ -373,7 +420,7 @@ const trustProbeContainerName = "probe"
 // subscriptions endpoint every 5s until the TLS handshake succeeds
 // (any HTTP status) or the deadline expires. The pod is deleted on
 // return regardless of outcome.
-func probePublisherMTLS(nodeNameFull string, deadline time.Time) error {
+func probePublisherMTLS(nodeNameFull string, deadline time.Time) (returnErr error) {
 	ctx := context.TODO()
 
 	probeImage, err := GetCloudEventProxyImageFromPod()
@@ -429,9 +476,14 @@ func probePublisherMTLS(nodeNameFull string, deadline time.Time) error {
 	if err != nil {
 		return fmt.Errorf("create trust probe pod: %w", err)
 	}
+	probeUID := podInstance.UID
 	defer func() {
-		if delErr := client.Client.CoreV1().Pods(ConsumerNamespace).Delete(ctx, trustProbePodName, metav1.DeleteOptions{}); delErr != nil {
-			logrus.Warnf("failed to delete trust probe pod: %v", delErr)
+		delOpts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &probeUID}}
+		if delErr := client.Client.CoreV1().Pods(ConsumerNamespace).Delete(ctx, trustProbePodName, delOpts); delErr != nil && !kerrors.IsNotFound(delErr) && !kerrors.IsConflict(delErr) {
+			returnErr = errors.Join(returnErr, fmt.Errorf("delete trust-probe pod: %w", delErr))
+		}
+		if waitErr := waitForPodGoneByUID(ConsumerNamespace, trustProbePodName, probeUID, 30*time.Second); waitErr != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("wait for trust-probe termination: %w", waitErr))
 		}
 	}()
 
@@ -688,11 +740,11 @@ func SnapshotPublisherInputs(get ResourceGetter) (*corev1.Secret, *corev1.Config
 // Assumes the test runner has cluster-admin privileges (standard for
 // Kind and OpenShift CI).
 func DeploySecuredConsumer(nodeNameFull string) (cleanup func() error, err error) {
-	ConsumerNamespace = SecuredConsumerNamespace
-
 	ctx := context.TODO()
 
 	// --- Save publisher inputs before any mutation ---
+	// ConsumerNamespace is NOT set yet — the snapshot reads from
+	// ProducerNamespace, so it doesn't depend on ConsumerNamespace.
 	origPubSecret, origPubCACM, snapErr := SnapshotPublisherInputs(func(name string) (interface{}, error) {
 		switch name {
 		case publisherClientCertsSecret:
@@ -706,6 +758,16 @@ func DeploySecuredConsumer(nodeNameFull string) (cleanup func() error, err error
 	if snapErr != nil {
 		return nopCleanup, snapErr
 	}
+
+	// Record snapshots for ProvisionSecuredCerts to detect inputs that
+	// appeared between snapshot and provisioning.
+	origPubSecretSnapshot = origPubSecret
+	origPubCACMSnapshotCM = origPubCACM
+
+	// Set the consumer namespace only after the snapshot succeeds, so a
+	// snapshot failure doesn't leave ConsumerNamespace pointing at
+	// cloud-events for subsequent plaintext tests.
+	ConsumerNamespace = SecuredConsumerNamespace
 
 	// Track the consumer pod UID via a shared pointer so the cleanup
 	// closure sees the UID even though it's built before pod Create.
@@ -730,22 +792,23 @@ func DeploySecuredConsumer(nodeNameFull string) (cleanup func() error, err error
 
 	if nsErr == nil {
 		// Two-phase stale-fixture sweep: (1) delete test-owned pods
-		// and wait for them to terminate, (2) only then delete
+		// and wait for ALL of them to terminate, (2) only then delete
 		// SA/Secrets/CMs that the pods may reference.
-		if errs := deleteTestOwnedPods(ConsumerNamespace); len(errs) > 0 {
-			logrus.Warnf("deleteTestOwnedPods(%s): %v", ConsumerNamespace, errs)
+		deletedPodNames, delErrs := deleteTestOwnedPods(ConsumerNamespace)
+		if len(delErrs) > 0 {
+			logrus.Warnf("deleteTestOwnedPods(%s): %v", ConsumerNamespace, delErrs)
 		}
-		if err := waitForPodGone(ConsumerNamespace, ConsumerPodName, 60*time.Second); err != nil {
-			// Stale pod still running: do NOT release SA/Secrets/CRB/inputs
-			// since the running pod may depend on them. Only reset state.
-			resetNamespaceState()
-			return nopCleanup, fmt.Errorf("previous consumer pod still running: %w", err)
+		// Wait for every deleted pod (including consumer, trust-probe,
+		// currentstate-probe, or any other test-labelled pod).
+		for _, podName := range deletedPodNames {
+			if err := waitForPodGone(ConsumerNamespace, podName, 60*time.Second); err != nil {
+				// Stale pod still running: do NOT release SA/Secrets/CRB/inputs
+				// since the running pod may depend on them. Only reset state.
+				resetNamespaceState()
+				return nopCleanup, fmt.Errorf("previous pod %s still running: %w", podName, err)
+			}
 		}
-		if err := waitForPodGone(ConsumerNamespace, "trust-probe", 30*time.Second); err != nil {
-			resetNamespaceState()
-			return nopCleanup, fmt.Errorf("previous trust-probe pod still running: %w", err)
-		}
-		// Pods confirmed gone — now safe to remove dependent resources.
+		// All pods confirmed gone — now safe to remove dependent resources.
 		if errs := deleteTestOwnedNonPods(ConsumerNamespace); len(errs) > 0 {
 			logrus.Warnf("deleteTestOwnedNonPods(%s): %v", ConsumerNamespace, errs)
 		}
@@ -908,7 +971,7 @@ func (a *prodCleanupActions) DeleteConsumerPod() error {
 }
 
 func (a *prodCleanupActions) WaitForPodTermination() error {
-	return waitForPodGoneByUID(a.ns, a.podName, a.podUID, 60*time.Second)
+	return waitForPodGoneByUIDWithClient(a.cs, a.ns, a.podName, a.podUID, 60*time.Second)
 }
 
 func (a *prodCleanupActions) ReleaseClusterResources() error {
@@ -929,7 +992,7 @@ func (a *prodCleanupActions) ReleaseClusterResources() error {
 		if crbErr := deleteConsumerAuthDelegator(); crbErr != nil {
 			errs = append(errs, crbErr)
 		}
-		if restoreErrs := restoreOrDeletePublisherInput(ctx, a.origPubSecret, a.origPubCACM); len(restoreErrs) > 0 {
+		if restoreErrs := restoreOrDeletePublisherInputWithClient(a.cs, ctx, a.origPubSecret, a.origPubCACM); len(restoreErrs) > 0 {
 			errs = append(errs, restoreErrs...)
 		}
 		if nsErr := deleteSecuredNamespace(); nsErr != nil {
@@ -950,7 +1013,12 @@ func BuildCleanupFunc(actions CleanupActions) func() error {
 
 // buildSecuredCleanup builds a cleanup function that tears down secured
 // consumer resources and restores any pre-existing publisher inputs.
+// It delegates to BuildCleanupFunc (the tested factory) so the
+// production callback IS the same path the unit tests exercise.
 func buildSecuredCleanup(origPubSecret *corev1.Secret, origPubCACM *corev1.ConfigMap, podUID *types.UID) func() error {
+	// The returned closure performs the late UID lookup and builds the
+	// actions struct, then delegates to BuildCleanupFunc for the actual
+	// RunSecuredCleanup call.
 	return func() error {
 		uid := types.UID("")
 		if podUID != nil {
@@ -959,7 +1027,7 @@ func buildSecuredCleanup(origPubSecret *corev1.Secret, origPubCACM *corev1.Confi
 		actions := NewProdCleanupActions(
 			client.Client, ConsumerNamespace, ConsumerPodName, uid,
 			origPubSecret, origPubCACM)
-		return RunSecuredCleanup(actions)
+		return BuildCleanupFunc(actions)()
 	}
 }
 
@@ -967,9 +1035,13 @@ func buildSecuredCleanup(origPubSecret *corev1.Secret, origPubCACM *corev1.Confi
 // If the pod is gone (NotFound) or a different UID occupies the name,
 // our pod is considered gone.
 func waitForPodGoneByUID(ns, name string, uid types.UID, timeout time.Duration) error {
+	return waitForPodGoneByUIDWithClient(client.Client, ns, name, uid, timeout)
+}
+
+func waitForPodGoneByUIDWithClient(cs kubernetes.Interface, ns, name string, uid types.UID, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		p, err := client.Client.CoreV1().Pods(ns).Get(context.TODO(), name, metav1.GetOptions{})
+		p, err := cs.CoreV1().Pods(ns).Get(context.TODO(), name, metav1.GetOptions{})
 		if kerrors.IsNotFound(err) {
 			return nil
 		}
@@ -986,67 +1058,100 @@ func waitForPodGoneByUID(ns, name string, uid types.UID, timeout time.Duration) 
 // actually mutated by ProvisionSecuredCerts (tracked by pubSecretMutated
 // and pubCACMMutated).
 func restoreOrDeletePublisherInput(ctx context.Context, origSecret *corev1.Secret, origCM *corev1.ConfigMap) []error {
-	defer func() { pubSecretMutated = false; pubCACMMutated = false }()
+	return restoreOrDeletePublisherInputWithClient(client.Client, ctx, origSecret, origCM)
+}
+
+// restoreOrDeletePublisherInputWithClient is the injectable version for unit testing.
+func restoreOrDeletePublisherInputWithClient(cs kubernetes.Interface, ctx context.Context, origSecret *corev1.Secret, origCM *corev1.ConfigMap) []error {
+	// Clear each mutation flag only after its own restore/delete succeeds,
+	// so a retry finishes the failed input without redoing the successful one.
 	var errs []error
-	if !pubSecretMutated {
+	if !pubSecretState.mutated {
 		// Secret was never written by this fixture — leave it untouched.
+	} else if pubSecretState.created {
+		// Fixture created this Secret — delete it with UID precondition.
+		uid := pubSecretState.lastWriteUID
+		if err := cs.CoreV1().Secrets(ProducerNamespace).Delete(ctx, publisherClientCertsSecret, metav1.DeleteOptions{
+			Preconditions: &metav1.Preconditions{UID: &uid},
+		}); err != nil && !kerrors.IsNotFound(err) {
+			if kerrors.IsConflict(err) {
+				errs = append(errs, fmt.Errorf("publisher Secret replaced by another component (UID mismatch)"))
+			} else {
+				errs = append(errs, fmt.Errorf("delete publisher Secret: %w", err))
+			}
+		} else {
+			pubSecretState = pubInputState{}
+		}
 	} else if origSecret != nil {
-		existing, err := client.Client.CoreV1().Secrets(ProducerNamespace).Get(ctx, publisherClientCertsSecret, metav1.GetOptions{})
+		// Fixture updated a pre-existing Secret — restore from snapshot.
+		existing, err := cs.CoreV1().Secrets(ProducerNamespace).Get(ctx, publisherClientCertsSecret, metav1.GetOptions{})
 		if err != nil && !kerrors.IsNotFound(err) {
 			errs = append(errs, fmt.Errorf("get publisher Secret for restore: %w", err))
 		} else if kerrors.IsNotFound(err) {
-			// Resource that existed before setup has been deleted by
-			// someone else. Recreate from snapshot with fresh metadata.
 			recreate := origSecret.DeepCopy()
 			recreate.ResourceVersion = ""
 			recreate.UID = ""
-			if _, createErr := client.Client.CoreV1().Secrets(ProducerNamespace).Create(ctx, recreate, metav1.CreateOptions{}); createErr != nil {
+			if _, createErr := cs.CoreV1().Secrets(ProducerNamespace).Create(ctx, recreate, metav1.CreateOptions{}); createErr != nil {
 				errs = append(errs, fmt.Errorf("recreate publisher Secret from snapshot: %w", createErr))
 			} else {
-				logrus.Info("Recreated pre-existing publisher client Secret from snapshot")
+				pubSecretState = pubInputState{}
 			}
+		} else if existing.UID != pubSecretState.lastWriteUID {
+			errs = append(errs, fmt.Errorf("publisher Secret %s replaced by another component (UID %s != fixture %s)",
+				publisherClientCertsSecret, existing.UID, pubSecretState.lastWriteUID))
 		} else {
 			existing.Data = origSecret.Data
 			existing.Labels = origSecret.Labels
-			if _, updErr := client.Client.CoreV1().Secrets(ProducerNamespace).Update(ctx, existing, metav1.UpdateOptions{}); updErr != nil {
+			existing.Annotations = origSecret.Annotations
+			if _, updErr := cs.CoreV1().Secrets(ProducerNamespace).Update(ctx, existing, metav1.UpdateOptions{}); updErr != nil {
 				errs = append(errs, fmt.Errorf("restore publisher Secret: %w", updErr))
 			} else {
-				logrus.Info("Restored pre-existing publisher client Secret")
+				pubSecretState = pubInputState{}
 			}
-		}
-	} else {
-		if err := client.Client.CoreV1().Secrets(ProducerNamespace).Delete(ctx, publisherClientCertsSecret, metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
-			errs = append(errs, fmt.Errorf("delete publisher Secret: %w", err))
 		}
 	}
 
-	if !pubCACMMutated {
+	if !pubCACMState.mutated {
 		// ConfigMap was never written by this fixture — leave it untouched.
+	} else if pubCACMState.created {
+		uid := pubCACMState.lastWriteUID
+		if err := cs.CoreV1().ConfigMaps(ProducerNamespace).Delete(ctx, publisherClientCAConfigMap, metav1.DeleteOptions{
+			Preconditions: &metav1.Preconditions{UID: &uid},
+		}); err != nil && !kerrors.IsNotFound(err) {
+			if kerrors.IsConflict(err) {
+				errs = append(errs, fmt.Errorf("publisher CA ConfigMap replaced by another component (UID mismatch)"))
+			} else {
+				errs = append(errs, fmt.Errorf("delete publisher CA ConfigMap: %w", err))
+			}
+		} else {
+			pubCACMState = pubInputState{}
+		}
 	} else if origCM != nil {
-		existing, err := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Get(ctx, publisherClientCAConfigMap, metav1.GetOptions{})
+		existing, err := cs.CoreV1().ConfigMaps(ProducerNamespace).Get(ctx, publisherClientCAConfigMap, metav1.GetOptions{})
 		if err != nil && !kerrors.IsNotFound(err) {
 			errs = append(errs, fmt.Errorf("get publisher CA ConfigMap for restore: %w", err))
 		} else if kerrors.IsNotFound(err) {
 			recreate := origCM.DeepCopy()
 			recreate.ResourceVersion = ""
 			recreate.UID = ""
-			if _, createErr := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Create(ctx, recreate, metav1.CreateOptions{}); createErr != nil {
+			if _, createErr := cs.CoreV1().ConfigMaps(ProducerNamespace).Create(ctx, recreate, metav1.CreateOptions{}); createErr != nil {
 				errs = append(errs, fmt.Errorf("recreate publisher CA ConfigMap from snapshot: %w", createErr))
 			} else {
-				logrus.Info("Recreated pre-existing publisher client CA ConfigMap from snapshot")
+				pubCACMState = pubInputState{}
 			}
+		} else if existing.UID != pubCACMState.lastWriteUID {
+			errs = append(errs, fmt.Errorf("publisher CA ConfigMap %s replaced by another component (UID %s != fixture %s)",
+				publisherClientCAConfigMap, existing.UID, pubCACMState.lastWriteUID))
 		} else {
 			existing.Data = origCM.Data
+			existing.BinaryData = origCM.BinaryData
 			existing.Labels = origCM.Labels
-			if _, updErr := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Update(ctx, existing, metav1.UpdateOptions{}); updErr != nil {
+			existing.Annotations = origCM.Annotations
+			if _, updErr := cs.CoreV1().ConfigMaps(ProducerNamespace).Update(ctx, existing, metav1.UpdateOptions{}); updErr != nil {
 				errs = append(errs, fmt.Errorf("restore publisher CA ConfigMap: %w", updErr))
 			} else {
-				logrus.Info("Restored pre-existing publisher client CA ConfigMap")
+				pubCACMState = pubInputState{}
 			}
-		}
-	} else {
-		if err := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Delete(ctx, publisherClientCAConfigMap, metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
-			errs = append(errs, fmt.Errorf("delete publisher CA ConfigMap: %w", err))
 		}
 	}
 	return errs
@@ -1202,7 +1307,9 @@ func PublisherRejectsUnauthenticated(publisherPod *corev1.Pod, nodeNameFull stri
 //   - no exec error + unparseable output            → (0, error)
 func ClassifyUnauthResponse(stdout, stderr string, execErr error) (int, error) {
 	if execErr != nil {
-		if IsCertificateRejection(stderr) {
+		// Check both stderr-based certificate rejection and error-text-based
+		// TLS errors (e.g. x509 errors from the exec API with empty stderr).
+		if IsCertificateRejection(stderr) || IsTLSError(stderr, execErr.Error()) {
 			logrus.Infof("Unauthenticated curl TLS handshake rejected (expected for mTLS): %v (stderr: %s)", execErr, stderr)
 			return 0, nil
 		}
