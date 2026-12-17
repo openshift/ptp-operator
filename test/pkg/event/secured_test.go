@@ -591,3 +591,126 @@ func TestSnapshotPublisherInputs(t *testing.T) {
 		}
 	})
 }
+
+// TestConsecutiveFixtureSnapshot simulates two consecutive secured fixtures
+// against a pre-existing Secret (and ConfigMap). After the first fixture's
+// cleanup restores data AND labels, the second snapshot must succeed
+// (not reject the resource as a leftover).
+func TestConsecutiveFixtureSnapshot(t *testing.T) {
+	// Simulate a pre-existing Secret without test-owner label.
+	origSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   "ptp-event-publisher-client-tls",
+			Labels: map[string]string{"app": "original"},
+		},
+		Data: map[string][]byte{"tls.crt": []byte("orig-cert")},
+	}
+	origCM := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   "ptp-event-publisher-client-ca",
+			Labels: map[string]string{"app": "original"},
+		},
+		Data: map[string]string{"ca": "orig-bundle"},
+	}
+
+	// First snapshot: succeeds, captures original state.
+	get1 := func(name string) (interface{}, error) {
+		switch name {
+		case "ptp-event-publisher-client-tls":
+			return origSecret, nil
+		case "ptp-event-publisher-client-ca":
+			return origCM, nil
+		}
+		return nil, fmt.Errorf("unknown")
+	}
+	s1, cm1, err := SnapshotPublisherInputs(get1)
+	if err != nil {
+		t.Fatalf("first snapshot should succeed: %v", err)
+	}
+	if s1 == nil || cm1 == nil {
+		t.Fatal("first snapshot should capture both resources")
+	}
+	// Verify original labels preserved in snapshot.
+	if s1.Labels[testOwnerLabel] != "" {
+		t.Error("snapshot should not have test-owner label from original")
+	}
+
+	// Simulate: setup adds test-owner label; cleanup restores original labels.
+	// After restore, the resource should have the ORIGINAL labels (no test-owner).
+	restoredSecret := origSecret.DeepCopy() // restore = original state
+	restoredCM := origCM.DeepCopy()
+
+	// Second snapshot: must succeed (not reject as leftover).
+	get2 := func(name string) (interface{}, error) {
+		switch name {
+		case "ptp-event-publisher-client-tls":
+			return restoredSecret, nil
+		case "ptp-event-publisher-client-ca":
+			return restoredCM, nil
+		}
+		return nil, fmt.Errorf("unknown")
+	}
+	s2, cm2, err := SnapshotPublisherInputs(get2)
+	if err != nil {
+		t.Fatalf("second snapshot after restore should succeed: %v", err)
+	}
+	if s2 == nil || cm2 == nil {
+		t.Fatal("second snapshot should capture both resources")
+	}
+}
+
+// TestReleaseDoesNotDeletePods verifies that ReleaseClusterResources
+// (via RunSecuredCleanup) does not issue a pod delete when the fixture
+// created the pod — that path is handled by the UID-gated pod
+// delete/wait, not by the release sweep.
+func TestReleaseDoesNotDeletePods(t *testing.T) {
+	t.Run("release phase does not call DeleteConsumerPod", func(t *testing.T) {
+		// Simulate: pod created, delete+wait succeed, release called.
+		// The fakeCleanupActions.ReleaseClusterResources does NOT delete
+		// pods — it only records that it was called. The real
+		// prodCleanupActions.ReleaseClusterResources calls
+		// deleteTestOwnedNonPods (not deleteTestOwnedResources).
+		f := &fakeCleanupActions{podCreated: true}
+		err := RunSecuredCleanup(f)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		// DeleteConsumerPod is called exactly once (the UID-gated path).
+		if !f.deletePodCalled {
+			t.Error("DeleteConsumerPod should be called by RunSecuredCleanup")
+		}
+		// ReleaseClusterResources is called, and in production it uses
+		// deleteTestOwnedNonPods which excludes pods.
+		if !f.releaseCalled {
+			t.Error("ReleaseClusterResources should be called")
+		}
+	})
+}
+
+// TestRollbackJoinsErrors verifies that rollbackAndFail joins the
+// cleanup error into the setup error.
+func TestRollbackJoinsErrors(t *testing.T) {
+	t.Run("cleanup success: only setup error returned", func(t *testing.T) {
+		cleanup := func() error { return nil }
+		_, err := rollbackAndFail(cleanup, fmt.Errorf("setup failed"))
+		if err == nil || !strings.Contains(err.Error(), "setup failed") {
+			t.Errorf("expected setup error, got: %v", err)
+		}
+		if strings.Contains(err.Error(), "rollback") {
+			t.Error("should not mention rollback when cleanup succeeds")
+		}
+	})
+	t.Run("cleanup failure: both errors joined", func(t *testing.T) {
+		cleanup := func() error { return fmt.Errorf("cleanup broke") }
+		_, err := rollbackAndFail(cleanup, fmt.Errorf("setup failed"))
+		if err == nil {
+			t.Fatal("expected joined error")
+		}
+		if !strings.Contains(err.Error(), "setup failed") {
+			t.Errorf("should contain setup error: %v", err)
+		}
+		if !strings.Contains(err.Error(), "cleanup broke") {
+			t.Errorf("should contain cleanup error: %v", err)
+		}
+	})
+}

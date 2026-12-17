@@ -587,14 +587,19 @@ func CheckConsumerOAuthErrors() error {
 	// the previous log since OAuth errors from the initial container may
 	// no longer be in the current log.
 	pod, podErr := testclient.Client.CoreV1().Pods(ConsumerNamespace).Get(ctx, ConsumerPodName, metav1.GetOptions{})
-	restartCount := int32(0)
-	if podErr == nil {
-		for _, cs := range pod.Status.ContainerStatuses {
-			if cs.Name == ConsumerContainerName {
-				restartCount = cs.RestartCount
-				break
-			}
+	if podErr != nil {
+		return fmt.Errorf("OAuth error check inconclusive: could not get consumer pod to determine restartCount: %w", podErr)
+	}
+	restartCount := int32(-1) // -1 means container status not found
+	for _, cs := range pod.Status.ContainerStatuses {
+		if cs.Name == ConsumerContainerName {
+			restartCount = cs.RestartCount
+			break
 		}
+	}
+	if restartCount < 0 {
+		return fmt.Errorf("OAuth error check inconclusive: consumer container %q status not found in pod %s/%s",
+			ConsumerContainerName, ConsumerNamespace, ConsumerPodName)
 	}
 
 	logsToCheck := []bool{false} // current log

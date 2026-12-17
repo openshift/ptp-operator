@@ -577,23 +577,23 @@ func createConsumerAuthDelegator() error {
 // deleteConsumerAuthDelegator removes the test-owned auth-delegator
 // ClusterRoleBinding. It is a no-op if the binding does not exist or
 // does not carry the test-owner label.
-func deleteConsumerAuthDelegator() {
+func deleteConsumerAuthDelegator() error {
 	ctx := context.TODO()
 	existing, err := client.Client.RbacV1().ClusterRoleBindings().Get(ctx, consumerAuthDelegatorCRB, metav1.GetOptions{})
 	if kerrors.IsNotFound(err) {
-		return
+		return nil
 	}
 	if err != nil {
-		logrus.Warnf("failed to get ClusterRoleBinding %s for cleanup: %v", consumerAuthDelegatorCRB, err)
-		return
+		return fmt.Errorf("get ClusterRoleBinding %s: %w", consumerAuthDelegatorCRB, err)
 	}
 	if existing.Labels[testOwnerLabel] != testOwnerValue {
 		logrus.Warnf("ClusterRoleBinding %s exists but is not test-owned; skipping delete", consumerAuthDelegatorCRB)
-		return
+		return nil
 	}
 	if err := client.Client.RbacV1().ClusterRoleBindings().Delete(ctx, consumerAuthDelegatorCRB, metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
-		logrus.Warnf("failed to delete ClusterRoleBinding %s: %v", consumerAuthDelegatorCRB, err)
+		return fmt.Errorf("delete ClusterRoleBinding %s: %w", consumerAuthDelegatorCRB, err)
 	}
+	return nil
 }
 
 // DeploySecuredConsumer performs the full secured consumer setup:
@@ -680,8 +680,7 @@ func DeploySecuredConsumer(nodeNameFull string) (cleanup func() error, err error
 	// --- Setup steps (each failure triggers partial rollback) ---
 
 	if err := checkConsumerNamespace(); err != nil {
-		_ = cleanup() // rollback; setup error takes precedence
-		return nopCleanup, err
+		return rollbackAndFail(cleanup, err)
 	}
 
 	// Handle Terminating namespace from a previous run.
@@ -689,8 +688,7 @@ func DeploySecuredConsumer(nodeNameFull string) (cleanup func() error, err error
 	if nsErr == nil && ns.Status.Phase == corev1.NamespaceTerminating {
 		logrus.Infof("Namespace %s is Terminating; waiting for deletion", ConsumerNamespace)
 		if err := namespaces.WaitForDeletion(client.Client, ConsumerNamespace, sidecarNamespaceDeleteTimeout); err != nil {
-			_ = cleanup() // rollback; setup error takes precedence
-			return nopCleanup, fmt.Errorf("namespace %s still terminating: %w", ConsumerNamespace, err)
+			return rollbackAndFail(cleanup, fmt.Errorf("namespace %s still terminating: %w", ConsumerNamespace, err))
 		}
 		nsErr = kerrors.NewNotFound(corev1.Resource("namespaces"), ConsumerNamespace)
 	}
@@ -703,12 +701,10 @@ func DeploySecuredConsumer(nodeNameFull string) (cleanup func() error, err error
 			logrus.Warnf("deleteTestOwnedPods(%s): %v", ConsumerNamespace, errs)
 		}
 		if err := waitForPodGone(ConsumerNamespace, ConsumerPodName, 60*time.Second); err != nil {
-			_ = cleanup() // rollback; setup error takes precedence
-			return nopCleanup, fmt.Errorf("previous consumer pod still running: %w", err)
+			return rollbackAndFail(cleanup, fmt.Errorf("previous consumer pod still running: %w", err))
 		}
 		if err := waitForPodGone(ConsumerNamespace, "trust-probe", 30*time.Second); err != nil {
-			_ = cleanup() // rollback; setup error takes precedence
-			return nopCleanup, fmt.Errorf("previous trust-probe pod still running: %w", err)
+			return rollbackAndFail(cleanup, fmt.Errorf("previous trust-probe pod still running: %w", err))
 		}
 		// Pods confirmed gone — now safe to remove dependent resources.
 		if errs := deleteTestOwnedNonPods(ConsumerNamespace); len(errs) > 0 {
@@ -736,48 +732,40 @@ func DeploySecuredConsumer(nodeNameFull string) (cleanup func() error, err error
 			if kerrors.IsAlreadyExists(createErr) {
 				securedNsUID = "" // raced with another creator → shared
 			} else {
-				_ = cleanup() // rollback; setup error takes precedence
-				return nopCleanup, fmt.Errorf("could not create namespace=%s: %w", ConsumerNamespace, createErr)
+				return rollbackAndFail(cleanup, fmt.Errorf("could not create namespace=%s: %w", ConsumerNamespace, createErr))
 			}
 		} else {
 			securedNsUID = created.UID
 		}
 	} else {
-		_ = cleanup() // rollback; setup error takes precedence
-		return nopCleanup, fmt.Errorf("get namespace %s: %w", ConsumerNamespace, nsErr)
+		return rollbackAndFail(cleanup, fmt.Errorf("get namespace %s: %w", ConsumerNamespace, nsErr))
 	}
 
 	if err := CreateConsumerServiceAccount(); err != nil {
-		_ = cleanup() // rollback; setup error takes precedence
-		return nopCleanup, err
+		return rollbackAndFail(cleanup, err)
 	}
 
 	if err := createConsumerAuthDelegator(); err != nil {
-		_ = cleanup() // rollback; setup error takes precedence
-		return nopCleanup, fmt.Errorf("create auth-delegator binding: %w", err)
+		return rollbackAndFail(cleanup, fmt.Errorf("create auth-delegator binding: %w", err))
 	}
 
 	if err := ProvisionSecuredCerts(nodeNameFull); err != nil {
-		_ = cleanup() // rollback; setup error takes precedence
-		return nopCleanup, fmt.Errorf("provision secured certs: %w", err)
+		return rollbackAndFail(cleanup, fmt.Errorf("provision secured certs: %w", err))
 	}
 
 	if err := CreateConsumerService(); err != nil {
-		_ = cleanup() // rollback; setup error takes precedence
-		return nopCleanup, err
+		return rollbackAndFail(cleanup, err)
 	}
 
 	aPod := buildSecuredConsumerPod(nodeNameFull)
 	podInstance, err := client.Client.Pods(ConsumerNamespace).Create(ctx, &aPod, metav1.CreateOptions{})
 	if err != nil {
-		_ = cleanup() // rollback; setup error takes precedence
-		return nopCleanup, err
+		return rollbackAndFail(cleanup, err)
 	}
 	consumerPodUID = podInstance.UID
 
 	if err := pods.WaitForCondition(client.Client, podInstance, corev1.ContainersReady, corev1.ConditionTrue, 5*time.Minute); err != nil {
-		_ = cleanup() // rollback; setup error takes precedence
-		return nopCleanup, err
+		return rollbackAndFail(cleanup, err)
 	}
 
 	logrus.Info("Secured PTP event consumer pod is up and running")
@@ -787,6 +775,15 @@ func DeploySecuredConsumer(nodeNameFull string) (cleanup func() error, err error
 // nopCleanup is returned after a partial rollback so the caller does not
 // double-clean.
 func nopCleanup() error { return nil }
+
+// rollbackAndFail calls cleanup, joins any rollback error into the setup
+// error, and returns nopCleanup so callers don't double-clean.
+func rollbackAndFail(cleanup func() error, setupErr error) (func() error, error) {
+	if rollbackErr := cleanup(); rollbackErr != nil {
+		return nopCleanup, errors.Join(setupErr, fmt.Errorf("rollback: %w", rollbackErr))
+	}
+	return nopCleanup, setupErr
+}
 
 // CleanupActions abstracts the side-effecting operations in the secured
 // consumer teardown so the decision logic (order, abort-on-failure) is
@@ -855,12 +852,16 @@ func (a *prodCleanupActions) WaitForPodTermination() error {
 func (a *prodCleanupActions) ReleaseClusterResources() error {
 	ctx := context.TODO()
 	var errs []error
-	if resErrs := deleteTestOwnedResources(ConsumerNamespace); len(resErrs) > 0 {
-		for _, e := range resErrs {
-			errs = append(errs, e)
-		}
+	// Delete only non-pod resources (SA, secrets, configmaps, services).
+	// Pods are handled exclusively by the UID-gated pod delete/wait
+	// in RunSecuredCleanup, so releasing them here without a UID
+	// precondition could delete a pod the fixture didn't create.
+	if resErrs := deleteTestOwnedNonPods(ConsumerNamespace); len(resErrs) > 0 {
+		errs = append(errs, resErrs...)
 	}
-	deleteConsumerAuthDelegator()
+	if crbErr := deleteConsumerAuthDelegator(); crbErr != nil {
+		errs = append(errs, crbErr)
+	}
 	if restoreErrs := restoreOrDeletePublisherInput(ctx, a.origPubSecret, a.origPubCACM); len(restoreErrs) > 0 {
 		errs = append(errs, restoreErrs...)
 	}
@@ -915,6 +916,10 @@ func restoreOrDeletePublisherInput(ctx context.Context, origSecret *corev1.Secre
 			errs = append(errs, fmt.Errorf("get publisher Secret for restore: %w", err))
 		} else if err == nil {
 			existing.Data = origSecret.Data
+			// Restore original labels exactly (remove test-owner label
+			// if the original didn't have it, so the next snapshot
+			// doesn't reject it as a leftover).
+			existing.Labels = origSecret.Labels
 			if _, updErr := client.Client.CoreV1().Secrets(ProducerNamespace).Update(ctx, existing, metav1.UpdateOptions{}); updErr != nil {
 				errs = append(errs, fmt.Errorf("restore publisher Secret: %w", updErr))
 			} else {
@@ -933,6 +938,7 @@ func restoreOrDeletePublisherInput(ctx context.Context, origSecret *corev1.Secre
 			errs = append(errs, fmt.Errorf("get publisher CA ConfigMap for restore: %w", err))
 		} else if err == nil {
 			existing.Data = origCM.Data
+			existing.Labels = origCM.Labels
 			if _, updErr := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Update(ctx, existing, metav1.UpdateOptions{}); updErr != nil {
 				errs = append(errs, fmt.Errorf("restore publisher CA ConfigMap: %w", updErr))
 			} else {
@@ -956,8 +962,14 @@ func deleteSecuredNamespace() error {
 		securedNsUID = ""
 	}()
 
-	if !namespaces.IsPresent(ConsumerNamespace, client.Client) {
+	// Direct GET instead of IsPresent so non-NotFound errors (network
+	// failures) are surfaced rather than treated as "namespace absent".
+	_, getErr := client.Client.CoreV1().Namespaces().Get(context.TODO(), ConsumerNamespace, metav1.GetOptions{})
+	if kerrors.IsNotFound(getErr) {
 		return nil
+	}
+	if getErr != nil {
+		return fmt.Errorf("check namespace %s for cleanup: %w", ConsumerNamespace, getErr)
 	}
 
 	if securedNsUID != "" {
