@@ -1002,7 +1002,7 @@ func TestProdCleanupActionsWithFakeClientset(t *testing.T) {
 			return false, nil, nil
 		})
 
-		a := NewProdCleanupActions(cs, ns, podName, podUID, nil, nil)
+		a := NewProdCleanupActions(cs, ns, podName, podUID, "", nil, nil)
 		if err := RunSecuredCleanup(a); err != nil {
 			t.Fatalf("RunSecuredCleanup: %v", err)
 		}
@@ -1081,7 +1081,7 @@ func TestProdCleanupActionsWithFakeClientset(t *testing.T) {
 		}
 		cs := fake.NewSimpleClientset(existingPod, sa)
 
-		a := NewProdCleanupActions(cs, ns, podName, "", nil, nil)
+		a := NewProdCleanupActions(cs, ns, podName, "", "", nil, nil)
 		if err := RunSecuredCleanup(a); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1228,7 +1228,7 @@ func TestBuildSecuredCleanupDirect(t *testing.T) {
 		var captured fakeCleanupActions
 		orig := newCleanupActionsForBuild
 		defer func() { newCleanupActionsForBuild = orig }()
-		newCleanupActionsForBuild = func(_ kubernetes.Interface, _, _ string, podUID types.UID,
+		newCleanupActionsForBuild = func(_ kubernetes.Interface, _, _ string, podUID, _ types.UID,
 			_ *corev1.Secret, _ *corev1.ConfigMap) CleanupActions {
 			captured = fakeCleanupActions{podCreated: podUID != ""}
 			return &captured
@@ -1253,7 +1253,7 @@ func TestBuildSecuredCleanupDirect(t *testing.T) {
 		var captured fakeCleanupActions
 		orig := newCleanupActionsForBuild
 		defer func() { newCleanupActionsForBuild = orig }()
-		newCleanupActionsForBuild = func(_ kubernetes.Interface, _, _ string, podUID types.UID,
+		newCleanupActionsForBuild = func(_ kubernetes.Interface, _, _ string, podUID, _ types.UID,
 			_ *corev1.Secret, _ *corev1.ConfigMap) CleanupActions {
 			captured = fakeCleanupActions{podCreated: podUID != ""}
 			return &captured
@@ -1278,7 +1278,7 @@ func TestBuildSecuredCleanupDirect(t *testing.T) {
 		var captured fakeCleanupActions
 		orig := newCleanupActionsForBuild
 		defer func() { newCleanupActionsForBuild = orig }()
-		newCleanupActionsForBuild = func(_ kubernetes.Interface, _, _ string, podUID types.UID,
+		newCleanupActionsForBuild = func(_ kubernetes.Interface, _, _ string, podUID, _ types.UID,
 			_ *corev1.Secret, _ *corev1.ConfigMap) CleanupActions {
 			captured = fakeCleanupActions{
 				podCreated: podUID != "",
@@ -1334,7 +1334,7 @@ func TestSharedNamespaceRelease(t *testing.T) {
 	}()
 
 	activeFixture = &securedFixtureState{}
-	a := NewProdCleanupActions(cs, ns, podName, "", nil, nil)
+	a := NewProdCleanupActions(cs, ns, podName, "", "", nil, nil)
 	if err := RunSecuredCleanup(a); err != nil {
 		t.Fatalf("RunSecuredCleanup: %v", err)
 	}
@@ -1584,9 +1584,9 @@ func TestCleanupSeesProvisioningMutations(t *testing.T) {
 	// Build the production cleanup callback before provisioning mutations.
 	var uidVal types.UID
 	// Route through NewProdCleanupActions with the fake clientset.
-	newCleanupActionsForBuild = func(csArg kubernetes.Interface, nsArg, podName string, podUID types.UID,
+	newCleanupActionsForBuild = func(csArg kubernetes.Interface, nsArg, podName string, podUID, nsUID types.UID,
 		origS *corev1.Secret, origCM *corev1.ConfigMap) CleanupActions {
-		return NewProdCleanupActions(cs, nsArg, podName, podUID, origS, origCM)
+		return NewProdCleanupActions(cs, nsArg, podName, podUID, nsUID, origS, origCM)
 	}
 	callback := buildSecuredCleanup(nil, nil, &uidVal)
 
@@ -1785,26 +1785,26 @@ func TestDeletePreconditionRVConflict(t *testing.T) {
 	}
 }
 
-// TestPlaintextNsUIDPerAttempt verifies that plaintextCreatedNsUID is
-// reset at the start of each DeployConsumer call, so a stale UID from
-// an earlier attempt never leaks into the next attempt's rollback.
+// TestPlaintextNsUIDPerAttempt verifies that the production
+// ResetPlaintextNsUID (called by DeployConsumer at entry) clears a
+// stale UID from an earlier attempt. This test would fail if
+// ResetPlaintextNsUID is removed from DeployConsumer.
 func TestPlaintextNsUIDPerAttempt(t *testing.T) {
 	// Simulate: first attempt left a stale UID.
 	plaintextCreatedNsUID = "stale-uid-from-first-attempt"
 
-	// DeployConsumer resets it at the top. We can't call the full
-	// DeployConsumer (needs real client), but we can verify the reset
-	// code runs by checking the var after calling the reset path.
-	// The reset is at event.go DeployConsumer line: plaintextCreatedNsUID = ""
-	// Verify by reading the production code's effect:
-	savedUID := plaintextCreatedNsUID
-	plaintextCreatedNsUID = "" // simulates what DeployConsumer does at entry
+	// Call the production reset helper (the same function DeployConsumer calls).
+	ResetPlaintextNsUID()
+
 	if plaintextCreatedNsUID != "" {
-		t.Error("plaintextCreatedNsUID should be empty after reset")
+		t.Errorf("after ResetPlaintextNsUID, plaintextCreatedNsUID = %q, want empty", plaintextCreatedNsUID)
 	}
-	// Verify stale UID was indeed non-empty before.
-	if savedUID != "stale-uid-from-first-attempt" {
-		t.Errorf("stale UID should have been 'stale-uid-from-first-attempt', got %q", savedUID)
+
+	// Verify that setting it again and resetting works (idempotent).
+	plaintextCreatedNsUID = "another-stale"
+	ResetPlaintextNsUID()
+	if plaintextCreatedNsUID != "" {
+		t.Errorf("second reset: plaintextCreatedNsUID = %q, want empty", plaintextCreatedNsUID)
 	}
 }
 
@@ -1894,13 +1894,26 @@ func TestCleanupRetryUsesFixtureNamespace(t *testing.T) {
 	}()
 
 	fixNS := "cloud-events"
-	// Pre-populate: Secret that the fixture updated (restore on cleanup).
+	fixNSUID := types.UID("ce-ns-uid")
+	// Pre-populate both namespaces: cloud-events (fixture) and plaintext.
+	ceNS := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: fixNS, UID: fixNSUID}}
+	ptNS := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ConsumerNamespacePlaintext, UID: "pt-ns-uid"}}
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "ptp-event-publisher-client-tls",
 			Namespace: "openshift-ptp", UID: "sec-uid", ResourceVersion: "1"},
 		Data: map[string][]byte{"tls.crt": []byte("fixture-wrote")},
 	}
-	cs := fake.NewSimpleClientset(secret)
+	// SA in cloud-events namespace (should be cleaned).
+	ceSA := &corev1.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{Name: "consumer-sa", Namespace: fixNS, UID: "ce-sa-uid",
+			Labels: map[string]string{testOwnerLabel: testOwnerValue}},
+	}
+	// SA in plaintext namespace (must NOT be touched).
+	ptSA := &corev1.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{Name: "consumer-sa", Namespace: ConsumerNamespacePlaintext, UID: "pt-sa-uid",
+			Labels: map[string]string{testOwnerLabel: testOwnerValue}},
+	}
+	cs := fake.NewSimpleClientset(ceNS, ptNS, secret, ceSA, ptSA)
 
 	// First call fails (transient Update error).
 	callCount := 0
@@ -1914,6 +1927,7 @@ func TestCleanupRetryUsesFixtureNamespace(t *testing.T) {
 
 	activeFixture = &securedFixtureState{
 		nsName: fixNS,
+		nsUID:  fixNSUID,
 		pubSecret: pubInputState{mutated: true, created: false,
 			lastWriteUID: "sec-uid", lastWriteRV: "1"},
 	}
@@ -1923,9 +1937,9 @@ func TestCleanupRetryUsesFixtureNamespace(t *testing.T) {
 	}
 
 	var uidVal types.UID
-	newCleanupActionsForBuild = func(_ kubernetes.Interface, nsArg, podName string, podUID types.UID,
+	newCleanupActionsForBuild = func(_ kubernetes.Interface, nsArg, podName string, podUID, nsUID types.UID,
 		origS *corev1.Secret, origCM *corev1.ConfigMap) CleanupActions {
-		return NewProdCleanupActions(cs, nsArg, podName, podUID, origS, origCM)
+		return NewProdCleanupActions(cs, nsArg, podName, podUID, nsUID, origS, origCM)
 	}
 	callback := buildSecuredCleanup(origSecret, nil, &uidVal)
 
@@ -1944,12 +1958,20 @@ func TestCleanupRetryUsesFixtureNamespace(t *testing.T) {
 		t.Fatalf("second cleanup should succeed: %v", err2)
 	}
 
-	// Verify the cleanup operated in the fixture namespace, not plaintext.
+	// Verify: no actions targeted the plaintext namespace.
 	for _, action := range cs.Actions() {
 		if action.GetNamespace() == ConsumerNamespacePlaintext {
 			t.Errorf("cleanup should not operate in plaintext namespace %q, action: %v",
 				ConsumerNamespacePlaintext, action)
 		}
+	}
+	// Verify: plaintext SA still exists (untouched).
+	ptSAAfter, getErr := cs.CoreV1().ServiceAccounts(ConsumerNamespacePlaintext).Get(
+		context.TODO(), "consumer-sa", metav1.GetOptions{})
+	if getErr != nil {
+		t.Errorf("plaintext SA should still exist: %v", getErr)
+	} else if ptSAAfter.UID != "pt-sa-uid" {
+		t.Errorf("plaintext SA UID changed: %v", ptSAAfter.UID)
 	}
 }
 

@@ -436,11 +436,16 @@ func CreateConsumerApp(nodeNameFull string) (err error) {
 // provisions TLS/OAuth resources, saves pre-existing publisher inputs,
 // and returns a cleanup that restores them. In plaintext mode it calls
 // CreateConsumerApp and the cleanup deletes the consumer namespace.
+// ResetPlaintextNsUID clears the per-attempt plaintext namespace UID
+// so a stale UID from an earlier attempt never leaks into rollback.
+// Called at the start of each DeployConsumer attempt.
+func ResetPlaintextNsUID() {
+	plaintextCreatedNsUID = ""
+}
+
 func DeployConsumer(nodeNameFull string) (cleanup func() error, err error) {
 	nop := func() error { return nil }
-	// Reset per-attempt state so a stale UID from an earlier attempt
-	// never leaks into this attempt's rollback.
-	plaintextCreatedNsUID = ""
+	ResetPlaintextNsUID()
 	if Secured() {
 		return DeploySecuredConsumer(nodeNameFull)
 	}

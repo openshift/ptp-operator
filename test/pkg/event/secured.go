@@ -1038,14 +1038,15 @@ type prodCleanupActions struct {
 	origPubSecret *corev1.Secret
 	origPubCACM   *corev1.ConfigMap
 	podUID        types.UID // non-empty when this fixture created the pod
+	nsUID         types.UID // non-empty when the fixture created the namespace
 }
 
 // NewProdCleanupActions creates a prodCleanupActions with the given client.
 // This constructor is the injection seam for unit testing with a fake clientset.
-func NewProdCleanupActions(cs kubernetes.Interface, ns, podName string, podUID types.UID,
+func NewProdCleanupActions(cs kubernetes.Interface, ns, podName string, podUID, nsUID types.UID,
 	origPubSecret *corev1.Secret, origPubCACM *corev1.ConfigMap) *prodCleanupActions {
 	return &prodCleanupActions{
-		cs: cs, ns: ns, podName: podName, podUID: podUID,
+		cs: cs, ns: ns, podName: podName, podUID: podUID, nsUID: nsUID,
 		origPubSecret: origPubSecret, origPubCACM: origPubCACM,
 	}
 }
@@ -1084,7 +1085,7 @@ func (a *prodCleanupActions) ReleaseClusterResources() error {
 	if restoreErrs := restoreOrDeletePublisherInputWithClient(a.cs, ctx, a.origPubSecret, a.origPubCACM); len(restoreErrs) > 0 {
 		errs = append(errs, restoreErrs...)
 	}
-	if nsErr := deleteSecuredNamespaceWithClient(a.cs); nsErr != nil {
+	if nsErr := deleteSecuredNamespaceWithClient(a.cs, a.ns, a.nsUID); nsErr != nil {
 		errs = append(errs, nsErr)
 	}
 	return errors.Join(errs...)
@@ -1103,9 +1104,9 @@ func BuildCleanupFunc(actions CleanupActions) func() error {
 // to construct CleanupActions. Tests override it to inject fakes so they
 // can drive the exact production callback (buildSecuredCleanup) directly.
 // Default: NewProdCleanupActions.
-var newCleanupActionsForBuild = func(cs kubernetes.Interface, ns, podName string, podUID types.UID,
+var newCleanupActionsForBuild = func(cs kubernetes.Interface, ns, podName string, podUID, nsUID types.UID,
 	origPubSecret *corev1.Secret, origPubCACM *corev1.ConfigMap) CleanupActions {
-	return NewProdCleanupActions(cs, ns, podName, podUID, origPubSecret, origPubCACM)
+	return NewProdCleanupActions(cs, ns, podName, podUID, nsUID, origPubSecret, origPubCACM)
 }
 
 // buildSecuredCleanup builds a cleanup function that tears down secured
@@ -1148,7 +1149,7 @@ func buildSecuredCleanup(origPubSecret *corev1.Secret, origPubCACM *corev1.Confi
 		// restoreOrDeletePublisherInputWithClient sees it.
 		activeFixture = fix
 		actions := newCleanupActionsForBuild(
-			client.Client, fixNS, ConsumerPodName, uid,
+			client.Client, fixNS, ConsumerPodName, uid, fix.nsUID,
 			origPubSecret, origPubCACM)
 		err := BuildCleanupFunc(actions)()
 		if err == nil {
@@ -1304,41 +1305,52 @@ func restoreOrDeletePublisherInputWithClient(cs kubernetes.Interface, ctx contex
 // (UID precondition) or removes test-labelled resources if the namespace
 // is shared. Resets ConsumerNamespace and securedNsUID.
 func deleteSecuredNamespace() error {
-	return deleteSecuredNamespaceWithClient(client.Client)
+	return deleteSecuredNamespaceWithClient(client.Client, ConsumerNamespace, securedNsUID)
 }
 
 // deleteSecuredNamespaceWithClient is the injectable version for testing.
-func deleteSecuredNamespaceWithClient(cs kubernetes.Interface) error {
+// It takes the namespace name and UID as parameters so no cleanup path
+// reads the global ConsumerNamespace or securedNsUID.
+func deleteSecuredNamespaceWithClient(cs kubernetes.Interface, nsName string, nsUID types.UID) error {
 	defer func() {
 		ConsumerNamespace = ConsumerNamespacePlaintext
 		securedNsUID = ""
 	}()
 
-	_, getErr := cs.CoreV1().Namespaces().Get(context.TODO(), ConsumerNamespace, metav1.GetOptions{})
+	_, getErr := cs.CoreV1().Namespaces().Get(context.TODO(), nsName, metav1.GetOptions{})
 	if kerrors.IsNotFound(getErr) {
 		return nil
 	}
 	if getErr != nil {
-		return fmt.Errorf("check namespace %s for cleanup: %w", ConsumerNamespace, getErr)
+		return fmt.Errorf("check namespace %s for cleanup: %w", nsName, getErr)
 	}
 
-	if securedNsUID != "" {
-		uid := securedNsUID
+	if nsUID != "" {
+		uid := nsUID
 		err := cs.CoreV1().Namespaces().Delete(context.TODO(),
-			ConsumerNamespace, metav1.DeleteOptions{
+			nsName, metav1.DeleteOptions{
 				Preconditions: &metav1.Preconditions{UID: &uid},
 			})
 		if err != nil && !kerrors.IsNotFound(err) {
-			return fmt.Errorf("delete test-created namespace %s: %w", ConsumerNamespace, err)
+			return fmt.Errorf("delete test-created namespace %s: %w", nsName, err)
 		}
 		if err == nil {
-			if waitErr := namespaces.WaitForDeletion(client.Client, ConsumerNamespace, sidecarNamespaceDeleteTimeout); waitErr != nil {
-				return fmt.Errorf("namespace %s deletion wait: %w", ConsumerNamespace, waitErr)
+			// Wait for namespace deletion using the injected clientset (not
+			// the global client) so cleanup works in unit tests with fakes.
+			waitDeadline := time.Now().Add(sidecarNamespaceDeleteTimeout)
+			for time.Now().Before(waitDeadline) {
+				if _, getErr := cs.CoreV1().Namespaces().Get(context.TODO(), nsName, metav1.GetOptions{}); kerrors.IsNotFound(getErr) {
+					break
+				}
+				time.Sleep(time.Second)
+			}
+			if _, stillErr := cs.CoreV1().Namespaces().Get(context.TODO(), nsName, metav1.GetOptions{}); stillErr == nil {
+				return fmt.Errorf("namespace %s deletion wait: still exists after %s", nsName, sidecarNamespaceDeleteTimeout)
 			}
 		}
 	} else {
 		// Shared namespace: only delete test-owned non-pod resources.
-		if errs := deleteTestOwnedNonPodsWithClient(cs, ConsumerNamespace); len(errs) > 0 {
+		if errs := deleteTestOwnedNonPodsWithClient(cs, nsName); len(errs) > 0 {
 			return fmt.Errorf("secured ns cleanup: %v", errs)
 		}
 	}
