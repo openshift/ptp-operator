@@ -265,9 +265,14 @@ func CreateConsumerAppWithSidecar(nodeNameFull string) (err error) {
 	}
 	// create sidecar namespace
 	sidecarNS := &corev1.Namespace{ObjectMeta: v1.ObjectMeta{Name: ConsumerNamespace, Labels: labels}}
-	if _, createErr := testclient.Client.CoreV1().Namespaces().Create(
-		context.TODO(), sidecarNS, v1.CreateOptions{}); createErr != nil && !kerrors.IsAlreadyExists(createErr) {
-		return fmt.Errorf("could not create namespace=%s: %w", ConsumerNamespace, createErr)
+	createdSidecarNS, createErr := testclient.Client.CoreV1().Namespaces().Create(
+		context.TODO(), sidecarNS, v1.CreateOptions{})
+	if createErr != nil {
+		if !kerrors.IsAlreadyExists(createErr) {
+			return fmt.Errorf("could not create namespace=%s: %w", ConsumerNamespace, createErr)
+		}
+	} else {
+		logrus.Infof("Created sidecar consumer namespace %s (UID %s)", ConsumerNamespace, createdSidecarNS.UID)
 	}
 
 	err = CreateConsumerServiceAccount()
@@ -382,9 +387,15 @@ func CreateConsumerApp(nodeNameFull string) (err error) {
 	}
 
 	ptNS := &corev1.Namespace{ObjectMeta: v1.ObjectMeta{Name: ConsumerNamespace, Labels: labels}}
-	if _, createErr := testclient.Client.CoreV1().Namespaces().Create(
-		context.TODO(), ptNS, v1.CreateOptions{}); createErr != nil && !kerrors.IsAlreadyExists(createErr) {
-		return fmt.Errorf("could not create namespace=%s: %w", ConsumerNamespace, createErr)
+	createdNS, createErr := testclient.Client.CoreV1().Namespaces().Create(
+		context.TODO(), ptNS, v1.CreateOptions{})
+	if createErr != nil {
+		if !kerrors.IsAlreadyExists(createErr) {
+			return fmt.Errorf("could not create namespace=%s: %w", ConsumerNamespace, createErr)
+		}
+		// AlreadyExists => not ours, no rollback needed.
+	} else {
+		logrus.Infof("Created plaintext consumer namespace %s (UID %s)", ConsumerNamespace, createdNS.UID)
 	}
 
 	err = CreateConsumerServiceAccount()
@@ -436,8 +447,12 @@ func DeployConsumer(nodeNameFull string) (cleanup func() error, err error) {
 	if err := CreateConsumerApp(nodeNameFull); err != nil {
 		// Roll back namespace if this attempt created it (UID changed or
 		// it didn't exist before).
-		if ns, getErr := testclient.Client.CoreV1().Namespaces().Get(
-			context.TODO(), ConsumerNamespace, metav1.GetOptions{}); getErr == nil && ns.UID != nsUIDBeforeSetup {
+		ns, getErr := testclient.Client.CoreV1().Namespaces().Get(
+			context.TODO(), ConsumerNamespace, metav1.GetOptions{})
+		if getErr != nil && !kerrors.IsNotFound(getErr) {
+			return nop, errors.Join(err, fmt.Errorf("plaintext namespace rollback GET: %w", getErr))
+		}
+		if getErr == nil && ns.UID != nsUIDBeforeSetup {
 			uid := ns.UID
 			delErr := testclient.Client.CoreV1().Namespaces().Delete(
 				context.TODO(), ConsumerNamespace, metav1.DeleteOptions{
@@ -1373,6 +1388,7 @@ func VerifyCurrentStateGET(publisherPod *corev1.Pod, resourcePath, expectedEvent
 		}
 		if waitErr := waitForPodGoneByUID(ConsumerNamespace, csProbePod, probeUID, 30*time.Second); waitErr != nil {
 			returnErr = errors.Join(returnErr, fmt.Errorf("wait for currentstate-probe termination: %w", waitErr))
+			activeFixture.pendingProbes = append(activeFixture.pendingProbes, probeUID)
 		}
 	}()
 

@@ -1486,34 +1486,28 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				Expect(secondaryPtpConfig).ToNot(BeNil(), "Secondary PtpConfig not found for dual NIC")
 				nic2 = ptptesthelper.DiscoverNICInfo(*secondaryPtpConfig, nodeName, "NIC-2")
 
-				// Provision the consumer fixture (may take minutes for trust
-				// propagation in secured mode) with its own deadline, before
-				// starting the 1-minute monitor startup timer.
-				consumerCleanup, deployErr := event.DeployConsumer(nodeName)
-				DeferCleanup(consumerCleanup)
-				if deployErr != nil {
-					if event.Secured() {
+				// In secured mode, provision the consumer fixture (may take
+				// minutes for trust propagation) BEFORE the 1-minute
+				// monitor startup timer. Plaintext deploys inside
+				// startBCClockClassEvents where it was originally.
+				securedProvisioned := false
+				if event.Enable() && event.Secured() {
+					consumerCleanup, deployErr := event.DeployConsumer(nodeName)
+					DeferCleanup(consumerCleanup)
+					if deployErr != nil {
 						Fail(fmt.Sprintf("PTP events not available (secured mode must not skip): %s", deployErr))
 					}
-					logrus.Warnf("PTP events not available: %s; skipping event checks", deployErr)
-				}
-				if deployErr == nil {
 					if waitErr := event.WaitForConsumerReady(nodeName); waitErr != nil {
-						if event.Secured() {
-							Fail(fmt.Sprintf("Consumer app not ready (secured mode must not skip): %s", waitErr))
-						}
-						logrus.Warnf("Consumer app not ready: %s; skipping event checks", waitErr)
-						deployErr = waitErr
+						Fail(fmt.Sprintf("Consumer app not ready (secured mode must not skip): %s", waitErr))
 					}
+					securedProvisioned = true
 				}
-				// Now start the monitor timer — fixture provisioning is done.
+				// Now start the monitor timer — secured fixture is done.
 				monitorCtx, cancelMonitor := context.WithCancel(context.Background())
 				DeferCleanup(cancelMonitor)
 				startupTimer := time.AfterFunc(pkg.EventStartupTimeout(), cancelMonitor)
 				defer startupTimer.Stop()
-				if deployErr == nil {
-					evCtx = startBCClockClassEvents(monitorCtx, nodeName, false)
-				}
+				evCtx = startBCClockClassEvents(monitorCtx, nodeName, false, securedProvisioned)
 				Expect(startupTimer.Stop()).To(BeTrue(), "event monitor setup exceeded %s", eventTimeout)
 				if evCtx.available {
 					// The daemon stamps events using its node's clock.
@@ -6812,20 +6806,21 @@ func correlatePhc2sysReverseSync(pod *v1core.Pod, since time.Time) {
 // DeferCleanup for all resources. Returns a bcEventContext; if any setup
 // step fails the available flag is false and event checks become no-ops.
 func setupBCClockClassEvents(nodeName string) bcEventContext {
-	return startBCClockClassEvents(context.Background(), nodeName, true)
+	return startBCClockClassEvents(context.Background(), nodeName, true, false)
 }
 
 // startBCClockClassEvents starts the event monitoring for BC clock class
-// events. If deployConsumer is true, it deploys the consumer; if false
-// (e.g. when the caller already deployed it), it skips to subscribe/monitor.
-func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replayInitial bool) bcEventContext {
+// events. If consumerProvisioned is true, it skips consumer deploy
+// (the caller already deployed it). Otherwise it deploys here.
+func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replayInitial, consumerProvisioned bool) bcEventContext {
 	ctx := bcEventContext{}
 	if !event.Enable() {
 		return ctx
 	}
-	// When called from a caller that already deployed the consumer
-	// (e.g. the dual-NIC caller), skip deploy. Otherwise deploy here.
-	if !event.ConsumerExists() {
+	// Deploy the consumer if the caller hasn't already. The explicit
+	// flag avoids relying on ConsumerExists() which can return false
+	// on transient GET errors.
+	if !consumerProvisioned {
 		logrus.Info("Deploy consumer app for BC clock class event monitoring")
 		consumerCleanup, deployErr := event.DeployConsumer(nodeName)
 		DeferCleanup(consumerCleanup)
