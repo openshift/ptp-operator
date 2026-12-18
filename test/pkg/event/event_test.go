@@ -123,3 +123,69 @@ func Test_createStoredEvent(t *testing.T) {
 		})
 	}
 }
+
+func TestParseCurrentStateResponse(t *testing.T) {
+	tests := []struct {
+		name       string
+		output     string
+		wantStatus int
+		wantType   string
+		wantErr    bool
+	}{
+		{
+			name:       "valid CurrentState response",
+			output:     "{\"id\":\"abc\",\"type\":\"event.sync.sync-status.synchronization-state-change\",\"source\":\"/cluster/node/w1/sync\"}\n200",
+			wantStatus: 200,
+			wantType:   "event.sync.sync-status.synchronization-state-change",
+		},
+		{
+			name:       "HTTP 401 no body",
+			output:     "\n401",
+			wantStatus: 401,
+			wantType:   "",
+		},
+		{
+			name:    "empty response",
+			output:  "",
+			wantErr: true,
+		},
+		{
+			name:    "no status line",
+			output:  "{\"type\":\"foo\"}",
+			wantErr: true, // "foo" is not a number
+		},
+		{
+			name:       "push-only event (received event line) is not a valid CurrentState HTTP response",
+			output:     "received event abc-123: {\"type\":\"event.sync\"}\n0",
+			wantStatus: 0,
+			wantType:   "",
+			wantErr:    true, // status 0 is non-standard; and the body is "received event..." not JSON
+		},
+		{
+			name:       "wrong event type parsed correctly so caller can reject",
+			output:     "{\"type\":\"event.ptp.clock-class-change\",\"source\":\"/cluster\"}\n200",
+			wantStatus: 200,
+			wantType:   "event.ptp.clock-class-change", // caller compares to expected
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			status, eventType, err := ParseCurrentStateResponse(tc.output)
+			if tc.wantErr {
+				if err == nil {
+					t.Errorf("expected error, got status=%d type=%q", status, eventType)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if status != tc.wantStatus {
+				t.Errorf("status = %d, want %d", status, tc.wantStatus)
+			}
+			if eventType != tc.wantType {
+				t.Errorf("type = %q, want %q", eventType, tc.wantType)
+			}
+		})
+	}
+}

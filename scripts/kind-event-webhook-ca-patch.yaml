@@ -1,0 +1,10 @@
+# Patch for local Kind clusters: tells cert-manager to inject the CA bundle
+# from the serving-cert Certificate into the event-auth MutatingWebhookConfiguration.
+# On OpenShift the service.beta.openshift.io/inject-cabundle annotation handles
+# this, but Kind has no Service CA operator; cert-manager fills the same role.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: ptp-event-mutating-webhook-configuration
+  annotations:
+    cert-manager.io/inject-ca-from: openshift-ptp/serving-cert

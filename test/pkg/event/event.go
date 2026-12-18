@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"regexp"
@@ -29,15 +31,24 @@ import (
 	"github.com/sirupsen/logrus"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/utils/pointer"
 )
 
 var ProducerNamespace = pkg.PtpNamespace
 
+// plaintextCreatedNsUID holds the UID of the namespace created by the
+// plaintext CreateConsumerApp. Used by DeployConsumer for UID-preconditioned
+// rollback. Empty if the namespace was not created by this call (AlreadyExists).
+var plaintextCreatedNsUID types.UID
+
 const (
-	ConsumerNamespace             = "ptp-event-framework-test"
+	// ConsumerNamespacePlaintext is the consumer namespace for plaintext mode.
+	ConsumerNamespacePlaintext    = "ptp-event-framework-test"
 	ConsumerPodName               = "consumer"
 	ConsumerSidecarContainerName  = "sidecar"
 	ConsumerSaName                = "consumer-sa"
@@ -51,12 +62,58 @@ const (
 	ApiBaseV2                     = "127.0.0.1:9043/api/ocloudNotifications/v2"
 )
 
+// ConsumerNamespace returns the namespace for the event consumer. In
+// secured mode it uses SecuredConsumerNamespace ("cloud-events") to
+// match the publisher's allowedCallbackHosts; in plaintext mode it
+// uses ConsumerNamespacePlaintext ("ptp-event-framework-test").
+var ConsumerNamespace = ConsumerNamespacePlaintext
+
 var (
 	PubSub *chanpubsub.Pubsub
 )
 
 func InitPubSub() {
 	PubSub = chanpubsub.NewPubsub()
+}
+
+// CepLocalURL returns the localhost URL for a cloud-event-proxy endpoint
+// path (e.g. "/health", "/publishers") inside a daemon pod. In secured
+// mode the proxy listens on HTTPS; in plain mode it listens on HTTP.
+func CepLocalURL(path string) string {
+	scheme := "http"
+	if Secured() {
+		scheme = "https"
+	}
+	return scheme + "://" + ApiBaseV2 + path
+}
+
+// CepLocalCurlArgs returns a curl command-line suitable for exec'ing
+// inside the cloud-event-proxy container to reach a localhost endpoint.
+// In secured mode it uses HTTPS with -k (the serving cert is for the
+// Service DNS name, not 127.0.0.1, so strict hostname verification
+// cannot pass on loopback — -k is acceptable because we are inside the
+// same pod and there is no MITM risk). The /health path is auth-exempt
+// per the auth-config template (bindata/linuxptp/auth-config.yaml:
+// "Only exact GET health is exempt"); every other path requires the
+// daemon's mounted mTLS client cert and ServiceAccount bearer token.
+func CepLocalCurlArgs(path string) []string {
+	if Secured() && path != "/health" {
+		// Non-health endpoints require mTLS + bearer token. The token
+		// file must be read at runtime via shell expansion, so wrap the
+		// entire curl in sh -c.
+		return []string{"sh", "-c",
+			"curl -s --max-time 5 -k" +
+				" --cert /etc/cloud-event-proxy/client-certs/tls.crt" +
+				" --key /etc/cloud-event-proxy/client-certs/tls.key" +
+				" -H \"Authorization: Bearer $(cat /var/run/event-api-token/token)\"" +
+				" " + CepLocalURL(path)}
+	}
+	args := []string{"curl", "-s", "--max-time", "5"}
+	if Secured() {
+		args = append(args, "-k")
+	}
+	args = append(args, CepLocalURL(path))
+	return args
 }
 
 // checkConsumerNamespace prevents the consumer cleanup from deleting the operator namespace.
@@ -212,9 +269,15 @@ func CreateConsumerAppWithSidecar(nodeNameFull string) (err error) {
 		"openshift.io/cluster-monitoring":                "true",
 	}
 	// create sidecar namespace
-	err = namespaces.Create(ConsumerNamespace, client.Client, labels)
-	if err != nil {
-		return fmt.Errorf("could not create namespace=%s, err=%s", ConsumerNamespace, err)
+	sidecarNS := &corev1.Namespace{ObjectMeta: v1.ObjectMeta{Name: ConsumerNamespace, Labels: labels}}
+	createdSidecarNS, createErr := testclient.Client.CoreV1().Namespaces().Create(
+		context.TODO(), sidecarNS, v1.CreateOptions{})
+	if createErr != nil {
+		if !kerrors.IsAlreadyExists(createErr) {
+			return fmt.Errorf("could not create namespace=%s: %w", ConsumerNamespace, createErr)
+		}
+	} else {
+		logrus.Infof("Created sidecar consumer namespace %s (UID %s)", ConsumerNamespace, createdSidecarNS.UID)
 	}
 
 	err = CreateConsumerServiceAccount()
@@ -252,7 +315,10 @@ func CreateConsumerAppWithSidecar(nodeNameFull string) (err error) {
 	return err
 }
 
-// create consumer app without sidecar
+// CreateConsumerApp deploys the standalone CEPv2 event consumer in
+// plaintext mode. For secured mode, use DeployConsumer instead, which
+// returns a cleanup function that handles publisher input save/restore,
+// CRB removal, and namespace ownership.
 func CreateConsumerApp(nodeNameFull string) (err error) {
 	rootUser := pointer.Int64(0)
 	aPod := corev1.Pod{
@@ -285,10 +351,10 @@ func CreateConsumerApp(nodeNameFull string) (err error) {
 						RunAsUser:  rootUser,
 					},
 
+					// --api-addr and --api-version are marked "Obsolete" in the
+					// event-consumer binary (main.go:92-93) and are omitted.
 					Args: []string{"--local-api-addr=consumer-events-subscription-service." + ConsumerNamespace + ".svc.cluster.local:9043",
 						"--api-path=/api/ocloudNotifications/v2/",
-						"--api-addr=127.0.0.1:8089",
-						"--api-version=2.0",
 						"--http-event-publishers=ptp-event-publisher-service-NODE_NAME." + ProducerNamespace + ".svc.cluster.local:9043"},
 
 					Env: []corev1.EnvVar{{Name: "NODE_NAME", Value: nodeNameFull},
@@ -325,9 +391,19 @@ func CreateConsumerApp(nodeNameFull string) (err error) {
 		"openshift.io/cluster-monitoring":                "true",
 	}
 
-	err = namespaces.Create(ConsumerNamespace, client.Client, labels)
-	if err != nil {
-		return fmt.Errorf("could not create namespace=%s, err=%s", ConsumerNamespace, err)
+	ptNS := &corev1.Namespace{ObjectMeta: v1.ObjectMeta{Name: ConsumerNamespace, Labels: labels}}
+	plaintextCreatedNsUID = "" // reset before each attempt
+	createdNS, createErr := plaintextClient().CoreV1().Namespaces().Create(
+		context.TODO(), ptNS, v1.CreateOptions{})
+	if createErr != nil {
+		if !kerrors.IsAlreadyExists(createErr) {
+			return fmt.Errorf("could not create namespace=%s: %w", ConsumerNamespace, createErr)
+		}
+		// AlreadyExists => not ours, no rollback needed.
+		plaintextCreatedNsUID = ""
+	} else {
+		plaintextCreatedNsUID = createdNS.UID
+		logrus.Infof("Created plaintext consumer namespace %s (UID %s)", ConsumerNamespace, createdNS.UID)
 	}
 
 	err = CreateConsumerServiceAccount()
@@ -355,15 +431,80 @@ func CreateConsumerApp(nodeNameFull string) (err error) {
 	return nil
 }
 
+// DeployConsumer creates the event consumer and returns a cleanup
+// function. In secured mode it uses DeploySecuredConsumer which
+// provisions TLS/OAuth resources, saves pre-existing publisher inputs,
+// and returns a cleanup that restores them. In plaintext mode it calls
+// CreateConsumerApp and the cleanup deletes the consumer namespace.
+// PlaintextClientOverride, when non-nil, is used by DeployConsumer's
+// plaintext rollback instead of testclient.Client. Tests inject a fake.
+var PlaintextClientOverride kubernetes.Interface
+
+// PlaintextSetupFunc is the function DeployConsumer calls for plaintext
+// setup. Defaults to CreateConsumerApp. Tests override it to inject a
+// fake that can fail at controlled points.
+var PlaintextSetupFunc func(string) error
+
+func plaintextSetup(nodeNameFull string) error {
+	if PlaintextSetupFunc != nil {
+		return PlaintextSetupFunc(nodeNameFull)
+	}
+	return CreateConsumerApp(nodeNameFull)
+}
+
+// plaintextClient returns the clientset for the plaintext deploy path.
+func plaintextClient() kubernetes.Interface {
+	if PlaintextClientOverride != nil {
+		return PlaintextClientOverride
+	}
+	return testclient.Client
+}
+
+// ResetPlaintextNsUID clears the per-attempt plaintext namespace UID
+// so a stale UID from an earlier attempt never leaks into rollback.
+// Called at the start of each DeployConsumer attempt.
+func ResetPlaintextNsUID() {
+	plaintextCreatedNsUID = ""
+}
+
+func DeployConsumer(nodeNameFull string) (cleanup func() error, err error) {
+	nop := func() error { return nil }
+	ResetPlaintextNsUID()
+	if Secured() {
+		return DeploySecuredConsumer(nodeNameFull)
+	}
+	if err := plaintextSetup(nodeNameFull); err != nil {
+		// Roll back namespace if this attempt created it. The UID is
+		// recorded directly from the Create result by CreateConsumerApp
+		// (no later GET needed). AlreadyExists sets the UID to empty
+		// (not ours, no rollback).
+		if plaintextCreatedNsUID != "" {
+			uid := plaintextCreatedNsUID
+			delErr := plaintextClient().CoreV1().Namespaces().Delete(
+				context.TODO(), ConsumerNamespace, metav1.DeleteOptions{
+					Preconditions: &metav1.Preconditions{UID: &uid},
+				})
+			if delErr != nil && !kerrors.IsNotFound(delErr) && !kerrors.IsConflict(delErr) {
+				return nop, errors.Join(err, fmt.Errorf("plaintext namespace rollback: %w", delErr))
+			}
+		}
+		return nop, err
+	}
+	return func() error {
+		return DeleteConsumerNamespace()
+	}, nil
+}
+
 // WaitForConsumerReady polls the publisher's health endpoint from within the
 // consumer pod until it responds OK, then waits for the consumer app to log
 // "waiting for events" confirming it has finished initialization.
 func WaitForConsumerReady(nodeNameFull string) error {
-	nodeName := nodeNameFull
-	if nodeNameFull != "" && strings.Contains(nodeNameFull, ".") {
-		nodeName = strings.Split(nodeName, ".")[0]
+	scheme := "http"
+	if Secured() {
+		scheme = "https"
 	}
-	publisherHealthURL := fmt.Sprintf("http://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043/api/ocloudNotifications/v2/health", nodeName, ProducerNamespace)
+	publisherHealthURL := fmt.Sprintf("%s://%s/api/ocloudNotifications/v2/health",
+		scheme, PublisherServiceHost(nodeNameFull))
 	logrus.Infof("Waiting for publisher to become ready at %s", publisherHealthURL)
 
 	consumerPod, err := testclient.Client.Pods(ConsumerNamespace).Get(context.TODO(), ConsumerPodName, metav1.GetOptions{})
@@ -373,15 +514,32 @@ func WaitForConsumerReady(nodeNameFull string) error {
 
 	publisherReady := false
 	deadline := time.Now().Add(consumerReadyTimeout)
+	var lastErr error
+	var lastStdout, lastStderr string
 	for time.Now().Before(deadline) {
-		buf, _, execErr := pods.ExecCommand(
+		curlArgs := []string{"curl", "-s", "-S", "--max-time", "5"}
+		if Secured() {
+			// The health endpoint is exempt from bearer-token auth but
+			// the TLS layer still requires a valid client certificate
+			// when mTLS is enabled (enableMTLS: true in auth-config).
+			curlArgs = append(curlArgs,
+				"--cacert", consumerCACertPath,
+				"--cert", consumerClientCertPath,
+				"--key", consumerClientKeyPath,
+			)
+		}
+		curlArgs = append(curlArgs, publisherHealthURL)
+		buf, stderr, execErr := pods.ExecCommand(
 			testclient.Client,
 			false,
 			consumerPod,
 			ConsumerContainerName,
-			[]string{"curl", "-s", "--max-time", "5", publisherHealthURL},
+			curlArgs,
 		)
-		if execErr == nil && strings.Contains(buf.String(), "OK") {
+		lastStdout = buf.String()
+		lastStderr = stderr.String()
+		lastErr = execErr
+		if execErr == nil && strings.Contains(lastStdout, "OK") {
 			logrus.Info("Publisher health endpoint is ready")
 			publisherReady = true
 			break
@@ -389,16 +547,243 @@ func WaitForConsumerReady(nodeNameFull string) error {
 		time.Sleep(2 * time.Second)
 	}
 	if !publisherReady {
+		logrus.Errorf("Publisher health probe last attempt: stdout=%q stderr=%q err=%v", lastStdout, lastStderr, lastErr)
+		dumpConsumerDiagnostics()
 		return fmt.Errorf("publisher health endpoint %s did not return OK within %s", publisherHealthURL, consumerReadyTimeout)
 	}
 
 	logrus.Info("Waiting for consumer app to finish initialization")
 	_, err = pods.GetPodLogsRegex(ConsumerNamespace, ConsumerPodName, ConsumerContainerName, ConsumerReadyLogString, true, consumerReadyTimeout)
 	if err != nil {
+		dumpConsumerDiagnostics()
 		return fmt.Errorf("consumer app did not become ready: %s", err)
 	}
 	logrus.Info("Consumer app is ready")
 	return nil
+}
+
+// dumpConsumerDiagnostics logs the consumer pod phase, container statuses
+// (state, last terminated reason/exit code, restart count) and the last 50
+// lines of the consumer container's logs (current and previous) so the
+// next CI run shows the crash cause without a re-run.
+func dumpConsumerDiagnostics() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pod, err := testclient.Client.CoreV1().Pods(ConsumerNamespace).Get(ctx, ConsumerPodName, metav1.GetOptions{})
+	if err != nil {
+		logrus.Errorf("Consumer diagnostics: could not get pod: %v", err)
+		return
+	}
+	logrus.Errorf("Consumer diagnostics: phase=%s", pod.Status.Phase)
+	for _, cs := range pod.Status.ContainerStatuses {
+		logrus.Errorf("Consumer diagnostics: container=%s ready=%v restarts=%d state=%+v",
+			cs.Name, cs.Ready, cs.RestartCount, cs.State)
+		if cs.LastTerminationState.Terminated != nil {
+			t := cs.LastTerminationState.Terminated
+			logrus.Errorf("Consumer diagnostics: container=%s lastTerminated: reason=%s exitCode=%d message=%s",
+				cs.Name, t.Reason, t.ExitCode, t.Message)
+		}
+	}
+	for _, previous := range []bool{false, true} {
+		label := "current"
+		if previous {
+			label = "previous"
+		}
+		tailLines := int64(50)
+		opts := corev1.PodLogOptions{Container: ConsumerContainerName, TailLines: &tailLines, Previous: previous}
+		stream, logErr := testclient.Client.CoreV1().Pods(ConsumerNamespace).GetLogs(ConsumerPodName, &opts).Stream(ctx)
+		if logErr != nil {
+			logrus.Errorf("Consumer diagnostics: could not get %s logs: %v", label, logErr)
+			continue
+		}
+		scanner := bufio.NewScanner(stream)
+		var lines []string
+		for scanner.Scan() {
+			lines = append(lines, scanner.Text())
+		}
+		stream.Close()
+		if len(lines) > 0 {
+			logrus.Errorf("Consumer diagnostics: %s logs (last %d lines):\n%s",
+				label, len(lines), strings.Join(lines, "\n"))
+		}
+	}
+}
+
+// oauthErrorMarkers are substrings whose presence in a consumer log
+// indicates the consumer SA is missing the system:auth-delegator
+// ClusterRoleBinding, causing every pushed event callback to be
+// rejected with 401.
+var oauthErrorMarkers = []string{
+	"OAuth token validation failed",
+	"tokenreviews",
+}
+
+// FindOAuthError returns the first OAuth/TokenReview error marker found
+// in logContent, or "" if none is present. It is a pure function so it
+// can be unit-tested without a cluster.
+func FindOAuthError(logContent string) string {
+	for _, m := range oauthErrorMarkers {
+		if strings.Contains(logContent, m) {
+			return m
+		}
+	}
+	return ""
+}
+
+// CheckConsumerOAuthErrors reads the full consumer container log and
+// returns an error if it contains OAuth/TokenReview permission failures
+// or if the log stream itself fails (so the caller knows the check was
+// inconclusive). In plaintext mode it is a no-op.
+// Use as an assertion: Expect(event.CheckConsumerOAuthErrors()).To(Succeed()).
+func CheckConsumerOAuthErrors() error {
+	if !Secured() {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	// Check if the consumer container has restarted — if so, also scan
+	// the previous log since OAuth errors from the initial container may
+	// no longer be in the current log.
+	pod, podErr := testclient.Client.CoreV1().Pods(ConsumerNamespace).Get(ctx, ConsumerPodName, metav1.GetOptions{})
+	if podErr != nil {
+		return fmt.Errorf("OAuth error check inconclusive: could not get consumer pod to determine restartCount: %w", podErr)
+	}
+	restartCount := int32(-1) // -1 means container status not found
+	for _, cs := range pod.Status.ContainerStatuses {
+		if cs.Name == ConsumerContainerName {
+			restartCount = cs.RestartCount
+			break
+		}
+	}
+	if restartCount < 0 {
+		return fmt.Errorf("OAuth error check inconclusive: consumer container %q status not found in pod %s/%s",
+			ConsumerContainerName, ConsumerNamespace, ConsumerPodName)
+	}
+
+	// With restartCount > 1, previous logs only cover the penultimate
+	// container; earlier restarts' logs are lost. Return inconclusive.
+	if restartCount > 1 {
+		return fmt.Errorf("OAuth error check inconclusive: consumer restarted %d times; only the latest previous log is available", restartCount)
+	}
+
+	origUID := pod.UID
+
+	logsToCheck := []bool{false} // current log
+	if restartCount > 0 {
+		logsToCheck = append(logsToCheck, true) // also previous log
+	}
+
+	for _, previous := range logsToCheck {
+		opts := corev1.PodLogOptions{Container: ConsumerContainerName, Previous: previous}
+		stream, err := testclient.Client.CoreV1().Pods(ConsumerNamespace).
+			GetLogs(ConsumerPodName, &opts).Stream(ctx)
+		if err != nil {
+			if previous {
+				return fmt.Errorf("OAuth error check inconclusive: consumer restarted (count=%d) but previous logs unavailable: %w",
+					restartCount, err)
+			}
+			return fmt.Errorf("OAuth error check: could not open consumer log stream: %w", err)
+		}
+		content, readErr := io.ReadAll(stream)
+		stream.Close()
+		if readErr != nil {
+			return fmt.Errorf("OAuth error check: could not read consumer log stream (previous=%v): %w", previous, readErr)
+		}
+		if marker := FindOAuthError(string(content)); marker != "" {
+			label := "current"
+			if previous {
+				label = "previous"
+			}
+			return fmt.Errorf("consumer %s log contains %q — the consumer SA likely lacks the system:auth-delegator ClusterRoleBinding", label, marker)
+		}
+	}
+
+	// Before declaring success, recheck pod UID and restartCount.
+	// If either changed during inspection, the logs we read may not
+	// reflect the current container.
+	recheckPod, recheckErr := testclient.Client.CoreV1().Pods(ConsumerNamespace).Get(ctx, ConsumerPodName, metav1.GetOptions{})
+	if recheckErr != nil {
+		return fmt.Errorf("OAuth error check inconclusive: recheck GET failed: %w", recheckErr)
+	}
+	if recheckPod.UID != origUID {
+		return fmt.Errorf("OAuth error check inconclusive: pod UID changed during inspection (was %s, now %s)", origUID, recheckPod.UID)
+	}
+	recheckFound := false
+	for _, cs := range recheckPod.Status.ContainerStatuses {
+		if cs.Name == ConsumerContainerName {
+			recheckFound = true
+			if cs.RestartCount != restartCount {
+				return fmt.Errorf("OAuth error check inconclusive: restartCount changed during inspection (was %d, now %d)", restartCount, cs.RestartCount)
+			}
+			break
+		}
+	}
+	if !recheckFound {
+		return fmt.Errorf("OAuth error check inconclusive: consumer container %q status not found in recheck of pod %s/%s",
+			ConsumerContainerName, ConsumerNamespace, ConsumerPodName)
+	}
+	return nil
+}
+
+// DumpPushEventDeliveryDiagnostics logs consumer and cloud-event-proxy container
+// logs plus the publisher subscription state to help diagnose why pushed events
+// did not reach the consumer after a cloud-event-proxy restart. It also checks
+// for OAuth/TokenReview errors that indicate a missing auth-delegator binding.
+func DumpPushEventDeliveryDiagnostics(publisherPod *corev1.Pod) {
+	logrus.Errorf("=== Push event delivery diagnostics (consumer) ===")
+	dumpConsumerDiagnostics()
+	if err := CheckConsumerOAuthErrors(); err != nil {
+		logrus.Errorf("OAuth error check: %v", err)
+	}
+
+	if publisherPod == nil {
+		logrus.Errorf("Publisher diagnostics: publisherPod is nil, skipping")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	// Cloud-event-proxy container logs (current and previous).
+	for _, previous := range []bool{false, true} {
+		label := "current"
+		if previous {
+			label = "previous"
+		}
+		tailLines := int64(100)
+		opts := corev1.PodLogOptions{
+			Container: pkg.EventProxyContainerName,
+			TailLines: &tailLines,
+			Previous:  previous,
+		}
+		stream, err := testclient.Client.CoreV1().Pods(publisherPod.Namespace).
+			GetLogs(publisherPod.Name, &opts).Stream(ctx)
+		if err != nil {
+			logrus.Errorf("Publisher diagnostics: could not get %s cloud-event-proxy logs: %v", label, err)
+			continue
+		}
+		scanner := bufio.NewScanner(stream)
+		var lines []string
+		for scanner.Scan() {
+			lines = append(lines, scanner.Text())
+		}
+		stream.Close()
+		if len(lines) > 0 {
+			logrus.Errorf("Publisher diagnostics: %s cloud-event-proxy logs (last %d lines):\n%s",
+				label, len(lines), strings.Join(lines, "\n"))
+		}
+	}
+
+	// Query the publisher subscription endpoint to verify subscriptions persist.
+	// Use the same bounded context so the exec cannot outlive the diagnostic window.
+	curlArgs := CepLocalCurlArgs("/subscriptions")
+	buf, stderr, err := pods.ExecCommandCtx(ctx, testclient.Client, false, publisherPod, pkg.EventProxyContainerName, curlArgs)
+	if err != nil {
+		logrus.Errorf("Publisher diagnostics: subscription query failed: %v (stderr: %s)", err, stderr.String())
+	} else {
+		logrus.Errorf("Publisher diagnostics: subscriptions after restart:\n%s", buf.String())
+	}
 }
 
 // WaitForCloudEventProxyReady waits for the cloud-event-proxy to recover
@@ -454,7 +839,7 @@ func WaitForCloudEventProxyReady(pod *corev1.Pod) error {
 			continue
 		}
 		buf, _, execErr := pods.ExecCommand(client.Client, true, current, pkg.EventProxyContainerName,
-			[]string{"curl", "-s", "--max-time", "5", ApiBaseV2 + "/health"})
+			CepLocalCurlArgs("/health"))
 		if execErr == nil && strings.Contains(buf.String(), "OK") {
 			logrus.Info("cloud-event-proxy health endpoint is ready")
 			healthOK = true
@@ -524,6 +909,10 @@ func ConfigureRoles() error {
 }
 
 func CreateConsumerServiceAccount() error {
+	labels := map[string]string{}
+	if Secured() {
+		labels[testOwnerLabel] = testOwnerValue
+	}
 	aServiceAccount := corev1.ServiceAccount{
 		TypeMeta: v1.TypeMeta{
 			Kind:       "ServiceAccount",
@@ -532,6 +921,7 @@ func CreateConsumerServiceAccount() error {
 		ObjectMeta: v1.ObjectMeta{
 			Name:      ConsumerSaName,
 			Namespace: ConsumerNamespace,
+			Labels:    labels,
 		},
 	}
 
@@ -540,6 +930,15 @@ func CreateConsumerServiceAccount() error {
 }
 
 func CreateConsumerService() error {
+	labels := map[string]string{"name": ConsumerServiceName}
+	selector := map[string]string{"app.kubernetes.io/name": "consumer"}
+	if Secured() {
+		labels[testOwnerLabel] = testOwnerValue
+		// In secured mode (shared namespace), include the test-owner
+		// label in the selector so the Service only targets the test
+		// consumer pod, not an unrelated pod with the same app label.
+		selector[testOwnerLabel] = testOwnerValue
+	}
 	aService := corev1.Service{
 		TypeMeta: v1.TypeMeta{
 			Kind:       "Service",
@@ -548,10 +947,11 @@ func CreateConsumerService() error {
 		ObjectMeta: v1.ObjectMeta{
 			Name:      ConsumerServiceName,
 			Namespace: ConsumerNamespace,
+			Labels:    labels,
 		},
 		Spec: corev1.ServiceSpec{
 			Ports:    []corev1.ServicePort{{Name: "sub-port", Port: 9043}},
-			Selector: map[string]string{"app.kubernetes.io/name": "consumer"},
+			Selector: selector,
 			Type:     corev1.ServiceTypeClusterIP,
 		},
 	}
@@ -560,19 +960,203 @@ func CreateConsumerService() error {
 	return err
 }
 
-// delete consumer sidecar pod and associated service
+// DeleteConsumerNamespace removes the consumer namespace. In secured
+// mode, if the namespace was not created by the test (securedNsUID is
+// empty), only test-labelled resources are deleted. If the test owns
+// the namespace, it is deleted with a UID precondition. After cleanup
+// the namespace is reset to the plaintext default.
 func DeleteConsumerNamespace() error {
+	defer func() {
+		ConsumerNamespace = ConsumerNamespacePlaintext
+		securedNsUID = ""
+	}()
+
 	if err := checkConsumerNamespace(); err != nil {
 		return err
 	}
-	// delete namespace if present
-	if namespaces.IsPresent(ConsumerNamespace, client.Client) {
-		err := namespaces.Delete(ConsumerNamespace, client.Client)
-		if err != nil {
-			return fmt.Errorf("could not delete namespace=%s, err=%s", ConsumerNamespace, err)
+	// Use a direct GET instead of IsPresent so non-NotFound errors
+	// (e.g. network failures) are surfaced rather than silently
+	// treated as "namespace absent".
+	_, getErr := testclient.Client.CoreV1().Namespaces().Get(
+		context.TODO(), ConsumerNamespace, metav1.GetOptions{})
+	if kerrors.IsNotFound(getErr) {
+		return nil
+	}
+	if getErr != nil {
+		return fmt.Errorf("check namespace %s: %w", ConsumerNamespace, getErr)
+	}
+	if Secured() && securedNsUID == "" {
+		// Shared namespace: remove only test-labelled resources.
+		if errs := deleteTestOwnedResources(ConsumerNamespace); len(errs) > 0 {
+			return fmt.Errorf("cleanup test-owned resources: %v", errs)
 		}
+		return nil
+	}
+	// When the test owns the namespace, delete with a UID precondition
+	// to avoid removing a namespace recreated by another component.
+	delOpts := metav1.DeleteOptions{}
+	if securedNsUID != "" {
+		uid := securedNsUID
+		delOpts.Preconditions = &metav1.Preconditions{UID: &uid}
+	}
+	err := testclient.Client.CoreV1().Namespaces().Delete(
+		context.TODO(), ConsumerNamespace, delOpts)
+	if kerrors.IsConflict(err) || kerrors.IsNotFound(err) {
+		// UID mismatch (replacement namespace) or already gone — not ours.
+		logrus.Infof("Namespace %s is not ours (UID conflict or gone); skipping delete", ConsumerNamespace)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("could not delete namespace=%s: %w", ConsumerNamespace, err)
+	}
+	// Return the timeout as an error so callers know cleanup is incomplete.
+	if waitErr := namespaces.WaitForDeletion(client.Client, ConsumerNamespace, sidecarNamespaceDeleteTimeout); waitErr != nil {
+		return fmt.Errorf("namespace %s deletion timeout: %w", ConsumerNamespace, waitErr)
 	}
 	return nil
+}
+
+// testOwnerLabel is applied to every resource the conformance test
+// creates in a potentially shared namespace (e.g. cloud-events).
+// Cleanup deletes only resources carrying this label.
+const testOwnerLabel = "ptp-operator.test/owner"
+const testOwnerValue = "conformance"
+
+// uidDeleteOpts returns DeleteOptions with a UID precondition so a
+// replacement object (different UID, same name) is not accidentally
+// deleted.
+func uidDeleteOpts(uid types.UID) metav1.DeleteOptions {
+	return metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}
+}
+
+// collectDeleteErr adds err to errs unless it is NotFound or Conflict
+// (replacement in place — leave it).
+func collectDeleteErr(errs *[]error, err error) {
+	if err != nil && !kerrors.IsNotFound(err) && !kerrors.IsConflict(err) {
+		*errs = append(*errs, err)
+	}
+}
+
+// deleteTestOwnedPods deletes only pods carrying the testOwnerLabel,
+// using per-object UID preconditions from the list result. Returns
+// errors and the names of pods that were targeted for deletion.
+func deleteTestOwnedPods(ns string) (deletedNames []string, errs []error) {
+	ctx := context.TODO()
+	sel := testOwnerLabel + "=" + testOwnerValue
+	opts := metav1.ListOptions{LabelSelector: sel}
+	if podList, err := testclient.Client.CoreV1().Pods(ns).List(ctx, opts); err != nil {
+		if !kerrors.IsNotFound(err) {
+			errs = append(errs, err)
+		}
+	} else {
+		for i := range podList.Items {
+			collectDeleteErr(&errs, testclient.Client.CoreV1().Pods(ns).Delete(ctx, podList.Items[i].Name, uidDeleteOpts(podList.Items[i].UID)))
+			deletedNames = append(deletedNames, podList.Items[i].Name)
+		}
+	}
+	return deletedNames, errs
+}
+
+// deleteTestOwnedNonPods deletes services, SAs, secrets and configmaps
+// carrying the testOwnerLabel (but NOT pods). Uses the global test client.
+func deleteTestOwnedNonPods(ns string) []error {
+	return deleteTestOwnedNonPodsWithClient(testclient.Client, ns)
+}
+
+// deleteTestOwnedNonPodsWithClient is the injectable version of
+// deleteTestOwnedNonPods. Tests inject a fake.NewSimpleClientset.
+func deleteTestOwnedNonPodsWithClient(cs kubernetes.Interface, ns string) []error {
+	ctx := context.TODO()
+	sel := testOwnerLabel + "=" + testOwnerValue
+	opts := metav1.ListOptions{LabelSelector: sel}
+	var errs []error
+	collectList := func(err error) {
+		if err != nil && !kerrors.IsNotFound(err) {
+			errs = append(errs, err)
+		}
+	}
+	if svcs, err := cs.CoreV1().Services(ns).List(ctx, opts); err != nil {
+		collectList(err)
+	} else {
+		for i := range svcs.Items {
+			collectDeleteErr(&errs, cs.CoreV1().Services(ns).Delete(ctx, svcs.Items[i].Name, uidDeleteOpts(svcs.Items[i].UID)))
+		}
+	}
+	if sas, err := cs.CoreV1().ServiceAccounts(ns).List(ctx, opts); err != nil {
+		collectList(err)
+	} else {
+		for i := range sas.Items {
+			collectDeleteErr(&errs, cs.CoreV1().ServiceAccounts(ns).Delete(ctx, sas.Items[i].Name, uidDeleteOpts(sas.Items[i].UID)))
+		}
+	}
+	if secrets, err := cs.CoreV1().Secrets(ns).List(ctx, opts); err != nil {
+		collectList(err)
+	} else {
+		for i := range secrets.Items {
+			collectDeleteErr(&errs, cs.CoreV1().Secrets(ns).Delete(ctx, secrets.Items[i].Name, uidDeleteOpts(secrets.Items[i].UID)))
+		}
+	}
+	if cms, err := cs.CoreV1().ConfigMaps(ns).List(ctx, opts); err != nil {
+		collectList(err)
+	} else {
+		for i := range cms.Items {
+			collectDeleteErr(&errs, cs.CoreV1().ConfigMaps(ns).Delete(ctx, cms.Items[i].Name, uidDeleteOpts(cms.Items[i].UID)))
+		}
+	}
+	return errs
+}
+
+// deleteTestOwnedResources removes pods, services, service accounts,
+// secrets and configmaps carrying the testOwnerLabel in the given
+// namespace. Returns aggregated list/delete errors (NotFound ignored).
+func deleteTestOwnedResources(ns string) []error {
+	ctx := context.TODO()
+	sel := testOwnerLabel + "=" + testOwnerValue
+	opts := metav1.ListOptions{LabelSelector: sel}
+	var errs []error
+
+	collectList := func(err error) {
+		if err != nil && !kerrors.IsNotFound(err) {
+			errs = append(errs, err)
+		}
+	}
+
+	if pods, err := client.Client.CoreV1().Pods(ns).List(ctx, opts); err != nil {
+		collectList(err)
+	} else {
+		for i := range pods.Items {
+			collectDeleteErr(&errs, client.Client.CoreV1().Pods(ns).Delete(ctx, pods.Items[i].Name, uidDeleteOpts(pods.Items[i].UID)))
+		}
+	}
+	if svcs, err := client.Client.CoreV1().Services(ns).List(ctx, opts); err != nil {
+		collectList(err)
+	} else {
+		for i := range svcs.Items {
+			collectDeleteErr(&errs, client.Client.CoreV1().Services(ns).Delete(ctx, svcs.Items[i].Name, uidDeleteOpts(svcs.Items[i].UID)))
+		}
+	}
+	if sas, err := client.Client.CoreV1().ServiceAccounts(ns).List(ctx, opts); err != nil {
+		collectList(err)
+	} else {
+		for i := range sas.Items {
+			collectDeleteErr(&errs, client.Client.CoreV1().ServiceAccounts(ns).Delete(ctx, sas.Items[i].Name, uidDeleteOpts(sas.Items[i].UID)))
+		}
+	}
+	if secrets, err := client.Client.CoreV1().Secrets(ns).List(ctx, opts); err != nil {
+		collectList(err)
+	} else {
+		for i := range secrets.Items {
+			collectDeleteErr(&errs, client.Client.CoreV1().Secrets(ns).Delete(ctx, secrets.Items[i].Name, uidDeleteOpts(secrets.Items[i].UID)))
+		}
+	}
+	if cms, err := client.Client.CoreV1().ConfigMaps(ns).List(ctx, opts); err != nil {
+		collectList(err)
+	} else {
+		for i := range cms.Items {
+			collectDeleteErr(&errs, client.Client.CoreV1().ConfigMaps(ns).Delete(ctx, cms.Items[i].Name, uidDeleteOpts(cms.Items[i].UID)))
+		}
+	}
+	return errs
 }
 
 const DeleteBackground = "deleteBackground"
@@ -622,7 +1206,10 @@ func MonitorPodLogsRegexSince(ctx context.Context, since time.Time) (term chan b
 func preparePodLogsRegexMonitor(ctx context.Context, opts corev1.PodLogOptions, minEventTime time.Time) (term chan bool, start chan struct{}, err error) {
 	namespace := ConsumerNamespace
 	podName := ConsumerPodName
-	regex := `received event ({.*})`
+	// The event-consumer binary (redhat-cne/event-consumer) logs
+	// "received event <id>: <json>", while the old cloud-event-proxy
+	// examples/consumer logged "received event <json>". Match both.
+	regex := `received event (?:\S+: )?({.*})`
 	podLogRequest := testclient.Client.CoreV1().Pods(namespace).GetLogs(podName, &opts)
 	stream, err := podLogRequest.Stream(ctx)
 	if err != nil {
@@ -716,6 +1303,200 @@ func ConsumerExists() bool {
 	return err == nil
 }
 
+// ParseCurrentStateResponse parses a curl response containing a JSON body
+// followed by an HTTP status code on the last line (from curl -w '\n%{http_code}').
+// Returns the HTTP status and the event type from the cloud event JSON body.
+// Rejects input that does not contain a valid CurrentState JSON response.
+func ParseCurrentStateResponse(output string) (httpStatus int, eventType string, err error) {
+	output = strings.TrimSpace(output)
+	if output == "" {
+		return 0, "", fmt.Errorf("empty response")
+	}
+	lines := strings.Split(output, "\n")
+	statusLine := strings.TrimSpace(lines[len(lines)-1])
+	status, parseErr := strconv.Atoi(statusLine)
+	if parseErr != nil {
+		return 0, "", fmt.Errorf("could not parse HTTP status from last line %q: %w", statusLine, parseErr)
+	}
+	body := strings.TrimSpace(strings.Join(lines[:len(lines)-1], "\n"))
+	if body == "" {
+		return status, "", nil
+	}
+	var event struct {
+		Type   string `json:"type"`
+		Source string `json:"source"`
+	}
+	if jsonErr := json.Unmarshal([]byte(body), &event); jsonErr != nil {
+		return status, "", fmt.Errorf("response is not valid JSON: %w", jsonErr)
+	}
+	return status, event.Type, nil
+}
+
+// VerifyCurrentStateGET performs an actual HTTPS GET of the publisher's
+// CurrentState endpoint for the given resource path and expected event type.
+// It creates a short-lived probe pod (like probePublisherMTLS) with the
+// consumer's client cert/key, CA, and SA token — proving the authenticated
+// consumer-to-publisher CurrentState GET path works independently of push
+// delivery. The probe pod uses the cloud-event-proxy image which has curl.
+// BuildCurrentStateProbePod returns the pod spec for the currentstate-probe.
+func BuildCurrentStateProbePod(ns, image string) *corev1.Pod {
+	tokenExpiry := int64(600)
+	rootUser := pointer.Int64(0)
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "currentstate-probe",
+			Namespace: ns,
+			Labels:    map[string]string{testOwnerLabel: testOwnerValue},
+		},
+		Spec: corev1.PodSpec{
+			ServiceAccountName:            ConsumerSaName,
+			RestartPolicy:                 corev1.RestartPolicyNever,
+			TerminationGracePeriodSeconds: pointer.Int64(0),
+			Volumes: []corev1.Volume{
+				{Name: "client-certs", VolumeSource: corev1.VolumeSource{
+					Secret: &corev1.SecretVolumeSource{SecretName: consumerClientCertsSecret}}},
+				{Name: "ca-bundle", VolumeSource: corev1.VolumeSource{
+					Secret: &corev1.SecretVolumeSource{SecretName: consumerCABundleSecret}}},
+				{Name: "event-api-token", VolumeSource: corev1.VolumeSource{
+					Projected: &corev1.ProjectedVolumeSource{
+						Sources: []corev1.VolumeProjection{{
+							ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+								Audience:          "https://kubernetes.default.svc",
+								ExpirationSeconds: &tokenExpiry,
+								Path:              "token",
+							},
+						}},
+					}}},
+			},
+			Containers: []corev1.Container{{
+				Name:    "probe",
+				Image:   image,
+				Command: []string{"sleep", "120"},
+				SecurityContext: &corev1.SecurityContext{
+					Privileged: pointer.Bool(true),
+					RunAsUser:  rootUser,
+				},
+				VolumeMounts: []corev1.VolumeMount{
+					{Name: "client-certs", MountPath: "/certs/client", ReadOnly: true},
+					{Name: "ca-bundle", MountPath: "/certs/ca", ReadOnly: true},
+					{Name: "event-api-token", MountPath: "/var/run/event-api-token", ReadOnly: true},
+				},
+			}},
+		},
+	}
+}
+
+func VerifyCurrentStateGET(publisherPod *corev1.Pod, resourcePath, expectedEventType string) (returnErr error) {
+	csURL := fmt.Sprintf("https://%s/api/ocloudNotifications/v2/%s/CurrentState",
+		PublisherServiceHost(publisherPod.Spec.NodeName),
+		strings.TrimPrefix(resourcePath, "/"))
+
+	// Reuse the cloud-event-proxy image (has curl) from an existing daemon pod.
+	probeImage, imgErr := GetCloudEventProxyImageFromPod()
+	if imgErr != nil {
+		return fmt.Errorf("get image for CurrentState probe: %w", imgErr)
+	}
+
+	const csProbePod = "currentstate-probe"
+	probePod := BuildCurrentStateProbePod(ConsumerNamespace, probeImage)
+
+	ctx := context.TODO()
+	podInstance, createErr := testclient.Client.CoreV1().Pods(ConsumerNamespace).Create(ctx, probePod, metav1.CreateOptions{})
+	if createErr != nil {
+		return fmt.Errorf("create CurrentState probe pod: %w", createErr)
+	}
+	probeUID := podInstance.UID
+	defer func() {
+		delOpts := ProbeDeleteOptions(probeUID)
+		if delErr := testclient.Client.CoreV1().Pods(ConsumerNamespace).Delete(ctx, csProbePod, delOpts); delErr != nil && !kerrors.IsNotFound(delErr) && !kerrors.IsConflict(delErr) {
+			returnErr = errors.Join(returnErr, fmt.Errorf("delete currentstate-probe pod: %w", delErr))
+		}
+		if waitErr := waitForPodGoneByUID(ConsumerNamespace, csProbePod, probeUID, ProbeTerminationTimeout); waitErr != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("wait for currentstate-probe termination: %w", waitErr))
+			activeFixture.pendingProbes = append(activeFixture.pendingProbes, pendingProbe{name: csProbePod, uid: probeUID})
+		}
+	}()
+
+	if err := pods.WaitForCondition(testclient.Client, podInstance, corev1.ContainersReady, corev1.ConditionTrue, 2*time.Minute); err != nil {
+		return fmt.Errorf("CurrentState probe pod not ready: %w", err)
+	}
+
+	curlCmd := []string{"sh", "-c",
+		"curl -sS --max-time 10" +
+			" --cert /certs/client/tls.crt" +
+			" --key /certs/client/tls.key" +
+			" --cacert /certs/ca/ca-bundle.crt" +
+			" -H \"Authorization: Bearer $(cat /var/run/event-api-token/token)\"" +
+			" -w '\\n%{http_code}'" +
+			" " + csURL}
+
+	execCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	buf, stderr, err := pods.ExecCommandCtx(execCtx, testclient.Client, false, podInstance, "probe", curlCmd)
+	if err != nil {
+		return fmt.Errorf("CurrentState GET exec failed: %w (stderr: %s)", err, stderr.String())
+	}
+
+	status, eventType, parseErr := ParseCurrentStateResponse(buf.String())
+	if parseErr != nil {
+		return fmt.Errorf("CurrentState response parse error: %w (raw: %s)", parseErr, buf.String())
+	}
+	if status != 200 {
+		return fmt.Errorf("CurrentState GET returned HTTP %d, expected 200 (body: %s)", status, buf.String())
+	}
+	if eventType == "" {
+		return fmt.Errorf("CurrentState response has no event type (body: %s)", buf.String())
+	}
+	if expectedEventType != "" && eventType != expectedEventType {
+		return fmt.Errorf("CurrentState event type %q does not match expected %q", eventType, expectedEventType)
+	}
+	logrus.Infof("CurrentState GET succeeded: HTTP %d, type=%s", status, eventType)
+	return nil
+}
+
+// RegisterPendingProbe registers a probe pod whose termination wait
+// failed so the fixture cleanup waits for it before releasing deps.
+// Called from test specs (different package) that can't access activeFixture.
+func RegisterPendingProbe(name string, uid types.UID) {
+	if activeFixture != nil {
+		activeFixture.pendingProbes = append(activeFixture.pendingProbes, pendingProbe{name: name, uid: uid})
+	}
+}
+
+// CleanupProbePod deletes the probe pod with UID precondition +
+// GracePeriodSeconds=0, waits for termination, and registers a pending
+// probe on failure. This is the production cleanup path used by the
+// credential-probe DeferCleanup in ptp.go.
+func CleanupProbePod(cs kubernetes.Interface, ns, name string, uid types.UID, timeout time.Duration) error {
+	delOpts := ProbeDeleteOptions(uid)
+	delErr := cs.CoreV1().Pods(ns).Delete(context.TODO(), name, delOpts)
+	if delErr != nil && !kerrors.IsNotFound(delErr) {
+		RegisterPendingProbe(name, uid)
+		return fmt.Errorf("delete probe pod %s (UID %s): %w", name, uid, delErr)
+	}
+	waitErr := waitForPodGoneByUIDWithClient(cs, ns, name, uid, timeout)
+	if waitErr != nil {
+		RegisterPendingProbe(name, uid)
+		return fmt.Errorf("probe pod %s (UID %s) termination timeout: %w", name, uid, waitErr)
+	}
+	return nil
+}
+
+// ConsumerIsTestOwned reports whether the consumer pod exists in the
+// expected namespace and carries the test-owner label. Used to verify
+// ownership before reusing a pre-existing consumer in secured mode.
+func ConsumerIsTestOwned() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pod, err := testclient.Client.CoreV1().Pods(ConsumerNamespace).Get(
+		ctx, ConsumerPodName, metav1.GetOptions{})
+	if err != nil {
+		return false
+	}
+	return ConsumerNamespace == SecuredConsumerNamespace &&
+		pod.Labels[testOwnerLabel] == testOwnerValue
+}
+
 // LatestInitialEvent returns the newest CurrentState event of the given type
 // found in the consumer log tail, polling until it appears or timeout expires.
 // It does not publish the event.
@@ -728,7 +1509,7 @@ func LatestInitialEvent(eventType string, timeout time.Duration) (exports.Stored
 
 	tailLines := int64(5000)
 	opts := corev1.PodLogOptions{Container: containerName, TailLines: &tailLines}
-	r := regexp.MustCompile(`(?:Got CurrentState: |received event )({.*})`)
+	r := regexp.MustCompile(`(?:Got CurrentState: |received event (?:\S+: )?)({.*})`)
 
 	for {
 		latest, found, err := latestEventFromLogs(ctx, namespace, podName, &opts, r, eventType)
@@ -794,7 +1575,7 @@ func ConsumerHasEvent(eventType string, timeout time.Duration) (bool, error) {
 	defer cancel()
 	tailLines := int64(5000)
 	opts := corev1.PodLogOptions{Container: ConsumerContainerName, TailLines: &tailLines}
-	r := regexp.MustCompile(`(?:Got CurrentState: |received event )({.*})`)
+	r := regexp.MustCompile(`(?:Got CurrentState: |received event (?:\S+: )?)({.*})`)
 	for {
 		_, found, err := latestEventFromLogs(ctx, ConsumerNamespace, ConsumerPodName, &opts, r, eventType)
 		if err != nil {
@@ -856,7 +1637,7 @@ func PushInitialEvents(eventTypes []string, timeout time.Duration) (missing []st
 	namespace := ConsumerNamespace
 	podName := ConsumerPodName
 	containerName := ConsumerContainerName
-	regex := `(?:Got CurrentState: |received event )({.*})`
+	regex := `(?:Got CurrentState: |received event (?:\S+: )?)({.*})`
 
 	pending := make(map[string]bool, len(eventTypes))
 	for _, t := range eventTypes {

@@ -1,6 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 
+# Migration guard: SECURED was renamed to ENABLE_EVENT_AUTH.
+if [[ -n "${SECURED:-}" ]]; then
+  echo "ERROR: SECURED is no longer supported. Use ENABLE_EVENT_AUTH=true instead." >&2
+  exit 1
+fi
+
 export DKMS_MODE="${DKMS_MODE:-false}"
 # Stream child command output live (default: quiet, dump log only on failure).
 # Override with --verbose or RUN_ON_VM_VERBOSE=true|1|yes.
@@ -348,6 +354,23 @@ if [[ "$RUN_PHASE" == "images" ]]; then
     run_ptp_tools_sequential_make_step_rows BUILD podman-build-and-save "${_ptp_tool_images[@]}"
     cd -
 
+    # Build the event-consumer image from redhat-cne/event-consumer source.
+    # The published quay.io/redhat-cne/cloud-event-consumer:latest is built
+    # by cloud-event-proxy's CI (examples/consumer.Dockerfile) and lacks
+    # --auth-config support. Building from the event-consumer repo ensures
+    # the binary matches the secured deployment manifests.
+    EVENT_CONSUMER_REF="${EVENT_CONSUMER_REF:-main}"
+    step "Building event-consumer image (ref: ${EVENT_CONSUMER_REF})"
+    _ec_dir="$(mktemp -d "${PTP_RUN_DIR}/event-consumer.XXXXXX")"
+    run_quiet_with_log_dump_on_failure "clone-event-consumer" \
+      git clone --depth 1 --branch "${EVENT_CONSUMER_REF}" \
+        https://github.com/redhat-cne/event-consumer "${_ec_dir}"
+    run_quiet_with_log_dump_on_failure "build-event-consumer" \
+      podman build -t "${IMG_PREFIX}:consumer" -f "${_ec_dir}/Dockerfile" "${_ec_dir}"
+    mkdir -p /tmp/ptp-images
+    run_quiet_with_log_dump_on_failure "save-event-consumer" \
+      podman save -o /tmp/ptp-images/consumer.tar "${IMG_PREFIX}:consumer"
+
     tar cf /tmp/ptp-images.tar -C /tmp/ptp-images .
     echo "Images saved to /tmp/ptp-images.tar ($(du -h /tmp/ptp-images.tar | cut -f1))"
 
@@ -385,6 +408,22 @@ if [[ "$RUN_PHASE" == "all" ]]; then
     run_ptp_tools_parallel_make_step_rows PUSH podman-push push "${_ptp_tool_images[@]}"
     cd -
 
+    # Build and push the event-consumer image (same as the images phase).
+    # A user-supplied CONSUMER_IMG skips this — the test will use whatever
+    # image the user specified.
+    if [[ -z "${CONSUMER_IMG:-}" ]]; then
+      EVENT_CONSUMER_REF="${EVENT_CONSUMER_REF:-main}"
+      step "Building event-consumer image (ref: ${EVENT_CONSUMER_REF})"
+      _ec_dir="$(mktemp -d "${PTP_RUN_DIR}/event-consumer.XXXXXX")"
+      run_quiet_with_log_dump_on_failure "clone-event-consumer" \
+        git clone --depth 1 --branch "${EVENT_CONSUMER_REF}" \
+          https://github.com/redhat-cne/event-consumer "${_ec_dir}"
+      run_quiet_with_log_dump_on_failure "build-event-consumer" \
+        podman build -t "${IMG_PREFIX}:consumer" -f "${_ec_dir}/Dockerfile" "${_ec_dir}"
+      run_quiet_with_log_dump_on_failure "push-event-consumer" \
+        podman push --tls-verify=false "${IMG_PREFIX}:consumer"
+    fi
+
 fi
 
 # ── Load phase (--load) ─────────────────────────────────────────────
@@ -403,6 +442,12 @@ if [[ "$RUN_PHASE" == "load" ]]; then
     for t in "${TAGS[@]}"; do
         podman load -i "${PTP_RUN_DIR}/ptp-images-load/$t.tar"
     done
+
+    # Load event-consumer image if present in the tarball.
+    if [[ -f "${PTP_RUN_DIR}/ptp-images-load/consumer.tar" ]]; then
+        podman load -i "${PTP_RUN_DIR}/ptp-images-load/consumer.tar"
+        TAGS+=("consumer")
+    fi
 
     OLD_PREFIX=$(podman images --format '{{.Repository}}:{{.Tag}}' | grep ":${TAGS[0]}$" | head -1 | sed "s/:${TAGS[0]}$//")
     if [[ "$OLD_PREFIX" != "$IMG_PREFIX" ]]; then
@@ -455,8 +500,15 @@ if [[ "$RUN_PHASE" == "all" || "$RUN_PHASE" == "deploy" ]]; then
     run_quiet_with_log_dump_on_failure "make-deploy-all" sh -c "make deploy-all || true"
     cd -
 
-    step "Patching webhook for cert-manager CA injection (kind)"
+    step "Patching webhooks for cert-manager CA injection (kind)"
     run_quiet_with_log_dump_on_failure "retry-patch-webhook-ca" ./retry.sh 60 5 bash -c 'kubectl patch validatingwebhookconfiguration ptpconfig-validating-webhook-configuration --type=strategic --patch-file kind-webhook-ca-patch.yaml && kubectl wait -f kind-webhook-ca-patch.yaml --for=jsonpath={.webhooks[0].clientConfig.caBundle} --timeout=5s'
+    # The event-auth MutatingWebhookConfiguration carries the OpenShift
+    # service.beta.openshift.io/inject-cabundle annotation which is
+    # ignored on Kind. Annotate it for cert-manager CA injection so the
+    # API server trusts the operator's TLS certificate when calling the
+    # webhook. Without this, DaemonSet pod creation fails with
+    # "x509: certificate signed by unknown authority".
+    run_quiet_with_log_dump_on_failure "retry-patch-event-webhook-ca" ./retry.sh 60 5 bash -c 'kubectl patch mutatingwebhookconfiguration ptp-event-mutating-webhook-configuration --type=strategic --patch-file kind-event-webhook-ca-patch.yaml && kubectl wait -f kind-event-webhook-ca-patch.yaml --for=jsonpath={.webhooks[0].clientConfig.caBundle} --timeout=5s'
 
     step "Waiting for ptp-operator rollout"
     run_quiet_with_log_dump_on_failure "kubectl-rollout-status" kubectl rollout status deployment ptp-operator -n openshift-ptp
@@ -470,6 +522,44 @@ if [[ "$RUN_PHASE" == "all" || "$RUN_PHASE" == "deploy" ]]; then
     # Patch ptpoperatorconfig to start events (in case it is not configured yet )
     step "Patching ptpoperatorconfig for event publishing"
     run_quiet_with_log_dump_on_failure "retry-patch-ptpoperatorconfig" ./retry.sh 60 5 kubectl patch ptpoperatorconfig default -nopenshift-ptp --type=merge --patch '{"spec": {"ptpEventConfig": {"enableEventPublisher": true, "transportHost": "http://ptp-event-publisher-service-NODE_NAME.openshift-ptp.svc.cluster.local:9043", "storageType": "local-sc"}, "daemonNodeSelector": {"node-role.kubernetes.io/worker": ""}}}'
+
+    # When ENABLE_EVENT_AUTH=true, enable mTLS + TokenReview on the event
+    # publisher and provision the TLS certificates required by Kind (no
+    # Service CA). The operator reads this same env var at runtime.
+    #
+    # Ordering matters: after the operator restarts with the new env var,
+    # its reconciliation loop updates the DaemonSet template to include
+    # event-auth volumes and labels, creates the ptp-event-publisher-auth
+    # ConfigMap, and registers the admission webhook. The script must wait
+    # for this reconciliation to complete BEFORE the DaemonSet rollout
+    # check, otherwise kubectl rollout status passes against the stale
+    # (pre-event-auth) template, and the operator's later update triggers
+    # an un-waited second rollout that races with cert provisioning.
+    #
+    # Per-node TLS secrets are provisioned BEFORE the rollout so that
+    # pods with event-auth volumes can mount them on first creation,
+    # avoiding a separate restart.
+    if [[ "${ENABLE_EVENT_AUTH:-false}" == "true" ]]; then
+      step "Enabling secured event API (ENABLE_EVENT_AUTH=true)"
+      run_quiet_with_log_dump_on_failure "set-enable-event-auth" \
+        kubectl set env deployment/ptp-operator -n openshift-ptp ENABLE_EVENT_AUTH=true
+      run_quiet_with_log_dump_on_failure "rollout-operator-secured" \
+        kubectl rollout status deployment/ptp-operator -n openshift-ptp --timeout=120s
+
+      # Wait for the operator's reconciliation to update the DaemonSet
+      # with the event-auth pod label; until this appears the DaemonSet
+      # still carries the old template and rollout-status passes instantly.
+      step "Waiting for operator to reconcile DaemonSet with event auth"
+      run_quiet_with_log_dump_on_failure "wait-ds-event-auth-label" \
+        ./retry.sh 120 5 bash -c \
+          'kubectl get ds linuxptp-daemon -n openshift-ptp -o "jsonpath={.spec.template.metadata.labels.ptp\.openshift\.io/event-auth}" | grep -qF true'
+
+      # Provision per-node serving certificates and trust bundles before
+      # the rollout so pods can mount them on first creation.
+      step "Provisioning event auth certificates for Kind"
+      run_quiet_with_log_dump_on_failure "provision-event-certs" \
+        bash ./provision-event-certs.sh
+    fi
 
     step "Waiting for linuxptp-daemon rollout"
     # Bound each rollout-status attempt with --timeout so it cannot block
@@ -488,6 +578,10 @@ if [[ "$RUN_PHASE" == "all" || "$RUN_PHASE" == "deploy" ]]; then
 
     step "Listing openshift-ptp pods"
     run_ind kubectl get pods -n openshift-ptp -o wide
+
+    # Point tests at the event-consumer image built from source.
+    # A user-supplied CONSUMER_IMG takes precedence.
+    export CONSUMER_IMG="${CONSUMER_IMG:-${IMG_PREFIX}:consumer}"
 
     if [[ "$NO_TESTS" == true ]]; then
         step "Skipping Ginkgo suite (--no-tests): cluster deployed and ready"

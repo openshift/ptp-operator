@@ -310,16 +310,20 @@ jobs:
     timeout-minutes: 90
     env:
       PTP_GO_VERSION: go1.27.4
-    name: "ptp-test (${{ matrix.mode }}${{ matrix.auth && '-auth' || '' }})"
+    name: "ptp-test (${{ matrix.mode }}${{ matrix.auth && '-auth' || '' }}${{ matrix.enable_event_auth && '-secured' || '' }})"
     strategy:
       fail-fast: false
       matrix:
         mode: [oc, bc, dualnicbc, dualnicbcha, dualfollower, tgm, tgmoc, tgmbc]
         auth: [false]
+        enable_event_auth: [false]
         include:
           # OC with PTP authentication enabled
           - mode: oc
             auth: true
+          # OC with secured (mTLS + bearer-token) event API
+          - mode: oc
+            enable_event_auth: true
     steps:
       - name: "Runner info (${{ matrix.mode }})"
         run: |
@@ -514,6 +518,7 @@ jobs:
           export KIND_EXPERIMENTAL_PROVIDER=podman
           export ENABLE_CEPV2=true
           export PTP_AUTH_ENABLED=${{ matrix.auth }}
+          export ENABLE_EVENT_AUTH=${{ matrix.enable_event_auth }}
 
           VM_IP=$(hostname -I | awk '{print $1}')
           cd /root/ptp-operator/scripts
@@ -549,7 +554,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ptp-artifacts-${{ matrix.mode }}${{ matrix.auth && '-auth' || '' }}
+          name: ptp-artifacts-${{ matrix.mode }}${{ matrix.auth && '-auth' || '' }}${{ matrix.enable_event_auth && '-secured' || '' }}
           path: /tmp/artifacts/
           if-no-files-found: ignore
 

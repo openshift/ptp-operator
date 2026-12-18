@@ -20,8 +20,17 @@
 #                                   only when a Kind netdevsim cluster is detected).
 #   PTP_AUTH_ENABLED=true          Run tests with PTP authentication enabled
 #                                  (applies test-config/ptp-security.yaml).
+#   ENABLE_EVENT_AUTH=true          Exercise the secured (mTLS + bearer-token)
+#                                  event API; requires the operator to be
+#                                  deployed with ENABLE_EVENT_AUTH=true as well.
 #
 set -euo pipefail
+
+# Migration guard: SECURED was renamed to ENABLE_EVENT_AUTH.
+if [[ -n "${SECURED:-}" ]]; then
+  echo "ERROR: SECURED is no longer supported. Use ENABLE_EVENT_AUTH=true instead." >&2
+  exit 1
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GINKGO_HEADLINE_REWRITE="${SCRIPT_DIR}/ginkgo-headline-rewrite.sh"
@@ -212,6 +221,15 @@ export PTP_AUTH_ENABLED="${PTP_AUTH_ENABLED:-false}"
 if [[ "${PTP_AUTH_ENABLED}" == "true" ]]; then
   echo "PTP authentication enabled, applying ptp-security-conf Secret"
   kubectl apply -f "${SCRIPT_DIR}/test-config/ptp-security.yaml"
+fi
+
+# ENABLE_EVENT_AUTH controls whether conformance tests exercise the
+# secured (mTLS + bearer-token) event API. The variable is read by the
+# Go test code (event.Secured()). Do not conflate with PTP_AUTH_ENABLED
+# which controls PTP protocol authentication.
+export ENABLE_EVENT_AUTH="${ENABLE_EVENT_AUTH:-false}"
+if [[ "${ENABLE_EVENT_AUTH}" == "true" ]]; then
+  echo "Secured event API mode enabled (ENABLE_EVENT_AUTH=true)"
 fi
 
 systemctl stop chronyd 2>/dev/null || systemctl stop chrony 2>/dev/null || true
