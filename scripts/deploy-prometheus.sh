@@ -37,5 +37,9 @@ helm install kind-prometheus prometheus-community/kube-prometheus-stack --namesp
 --set prometheus.prometheusSpec.image.registry="$VM_IP" \
 --set prometheus.prometheusSpec.image.repository=test \
 --set prometheus.prometheusSpec.image.tag=3.4.2 \
---set prometheus.prometheusSpec.image.pullPolicy=Always
+--set prometheus.prometheusSpec.image.pullPolicy=Always \
+--set prometheusOperator.admissionWebhooks.patch.image.registry="$VM_IP" \
+--set prometheusOperator.admissionWebhooks.patch.image.repository=test/kube-webhook-certgen \
+--set prometheusOperator.admissionWebhooks.patch.image.tag=1.11.2 \
+--timeout 15m
 

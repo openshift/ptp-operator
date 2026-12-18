@@ -5,7 +5,7 @@ export DKMS_MODE="${DKMS_MODE:-false}"
 # Stream child command output live (default: quiet, dump log only on failure).
 # Override with --verbose or RUN_ON_VM_VERBOSE=true|1|yes.
 RUN_ON_VM_VERBOSE="${RUN_ON_VM_VERBOSE:-false}"
-TEST_MODES="oc,bc,dualnicbc,dualnicbcha,dualfollower,tgm,tgmoc,tgmbc"
+TEST_MODES="oc,bc,dualnicbc,dualnicbcha,dualfollower,tgm,tgmoc,tgmbc,tbc"
 RUN_PHASE="all"
 REGISTRY_IP=""
 TARBALL=""
@@ -432,6 +432,19 @@ if [[ "$RUN_PHASE" == "all" || "$RUN_PHASE" == "deploy" ]]; then
 
     step "Deleting existing kind cluster"
     run_quiet_with_log_dump_on_failure "kind-delete-cluster" kind delete cluster --name kind-netdevsim || true
+
+    step "Mirroring webhook certgen image"
+    if command -v skopeo >/dev/null 2>&1; then
+        run_quiet_with_log_dump_on_failure "mirror-webhook-certgen" skopeo copy --src-tls-verify=false --dest-tls-verify=false \
+            docker://ghcr.io/jkroepke/kube-webhook-certgen:1.11.2 \
+            "docker://${VM_IP}/test/kube-webhook-certgen:1.11.2"
+    elif command -v podman >/dev/null 2>&1; then
+        run_quiet_with_log_dump_on_failure "mirror-webhook-certgen" podman pull --tls-verify=false ghcr.io/jkroepke/kube-webhook-certgen:1.11.2
+        run_quiet_with_log_dump_on_failure "mirror-webhook-certgen-push" podman tag ghcr.io/jkroepke/kube-webhook-certgen:1.11.2 "${VM_IP}/test/kube-webhook-certgen:1.11.2"
+        run_quiet_with_log_dump_on_failure "mirror-webhook-certgen-push2" podman push --tls-verify=false "${VM_IP}/test/kube-webhook-certgen:1.11.2"
+    else
+        log_ind "skopeo/podman not found; Helm will pull certgen from ghcr.io directly"
+    fi
 
     step "Starting kind cluster"
     run_step_rows_begin "Building kind cluster..."

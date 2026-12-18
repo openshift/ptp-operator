@@ -824,6 +824,12 @@ func createPtpConfigurations(ctx context.Context) error {
 		} else {
 			ptphelper.NormalizeL2IntegratedGnssNICsForTelcoGM()
 		}
+	} else if GlobalConfig.PtpModeDesired == TelcoBoundaryClock &&
+		ptphelper.IsGnssSimConfigured() {
+		// T-BC now uses the current WPC T-GM placement (worker2) on netdevsim.
+		// The sim overlay supplies the per-interface WPC/GNSS caps for the CUT
+		// and GM NICs; no behavior change for TGM/TGMBC.
+		ptphelper.ApplyIntegratedGnssSimWPCPCIOverlay()
 	}
 
 	if GlobalConfig.PtpModeDesired != Discovery {

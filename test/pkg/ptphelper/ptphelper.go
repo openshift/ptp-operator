@@ -441,7 +441,31 @@ func ApplyE810PluginMutation(
 			logrus.Errorf("Failed to restore original PtpConfig: %v", err)
 		}
 	}
+	if err := WaitForAppliedHoldoverSettings(&newPod, localMaxHoldoverOffset,
+		localHoldoverTimeout, maxInSpecOffset, 3*time.Minute); err != nil {
+		return cleanup, fmt.Errorf("waiting for daemon to apply E810 holdover settings: %w", err)
+	}
 	return cleanup, nil
+}
+
+// WaitForAppliedHoldoverSettings waits until the daemon logs that it applied
+// the E810 plugin holdover settings from the mutated PtpConfig.
+//
+// A PtpConfig update reaches the daemon through the ptp-configmap volume, and
+// kubelet may propagate it well after the replacement pod is Ready. Tests that
+// start an upstream outage right after the mutation would otherwise race the
+// profile apply; the daemon would re-apply the profile mid-holdover and reset
+// the DPLL to FREERUN.
+func WaitForAppliedHoldoverSettings(pod *v1core.Pod, localMaxHoldoverOffset, localHoldoverTimeout, maxInSpecOffset int, timeout time.Duration) error {
+	pattern := fmt.Sprintf(
+		`(?m)Using holdover parameters from profile/plugin .*MaxInSpec=%dns, LocalMaxOffset=%dns, Timeout=%ds`,
+		maxInSpecOffset, localMaxHoldoverOffset, localHoldoverTimeout)
+	_, err := pods.GetPodLogsRegex(pod.Namespace, pod.Name, pkg.PtpContainerName, pattern, false, timeout)
+	if err != nil {
+		return fmt.Errorf("timed out waiting for daemon to apply holdover settings (MaxInSpec=%dns, LocalMaxOffset=%dns, Timeout=%ds): %w",
+			maxInSpecOffset, localMaxHoldoverOffset, localHoldoverTimeout, err)
+	}
+	return nil
 }
 
 func mutateE810PluginSettings(config *ptpv1.PtpConfig, profileName, nodeName string, l2Config l2exports.L2Info, localMaxHoldoverOffset, localHoldoverTimeout, maxInSpecOffset int) {
