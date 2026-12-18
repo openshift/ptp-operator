@@ -104,6 +104,13 @@ func main() {
 			BindAddress: metricsAddr,
 		},
 		WebhookServer: webhookServer,
+		Cache: cache.Options{
+			ByObject: map[client.Object]cache.ByObject{
+				&ptpv1.PtpConfig{}:         {Namespaces: map[string]cache.Config{names.Namespace: {}}},
+				&ptpv1.PtpOperatorConfig{}: {Namespaces: map[string]cache.Config{names.Namespace: {}}},
+				&ptpv1.NodePtpDevice{}:     {Namespaces: map[string]cache.Config{names.Namespace: {}}},
+			},
+		},
 	}
 
 	namespace := os.Getenv("WATCH_NAMESPACE")
