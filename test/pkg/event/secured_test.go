@@ -2092,3 +2092,213 @@ func TestProvisioningAlreadyExistsConflict(t *testing.T) {
 	// call in waitForPublisherTrust requires a real cluster and cannot
 	// be exercised with a fake clientset alone.
 }
+
+// TestPublisherServiceHost verifies the first-DNS-label rule that the
+// operator uses to name the per-node publisher Service
+// (controllers/event_serving_cert.go:34: short := strings.Split(node.Name, ".")[0]).
+func TestPublisherServiceHost(t *testing.T) {
+	ns := ProducerNamespace
+	tests := []struct {
+		name     string
+		nodeName string
+		wantHost string
+	}{
+		{
+			name:     "short name",
+			nodeName: "worker",
+			wantHost: fmt.Sprintf("ptp-event-publisher-service-worker.%s.svc.cluster.local:9043", ns),
+		},
+		{
+			name:     "FQDN (worker-0.example.com gives ...-worker-0)",
+			nodeName: "worker-0.example.com",
+			wantHost: fmt.Sprintf("ptp-event-publisher-service-worker-0.%s.svc.cluster.local:9043", ns),
+		},
+		{
+			name:     "hyphenated FQDN",
+			nodeName: "linux-worker.foo.bar",
+			wantHost: fmt.Sprintf("ptp-event-publisher-service-linux-worker.%s.svc.cluster.local:9043", ns),
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := PublisherServiceHost(tc.nodeName)
+			if got != tc.wantHost {
+				t.Errorf("PublisherServiceHost(%q)\n got: %q\nwant: %q", tc.nodeName, got, tc.wantHost)
+			}
+		})
+	}
+}
+
+// TestProbeCleanupEndToEnd exercises the production CleanupProbePod helper
+// and then the fixture cleanup callback end-to-end, asserting that a failed
+// probe cleanup preserves fixture resources and a successful one allows
+// their deletion.
+func TestProbeCleanupEndToEnd(t *testing.T) {
+	ns := "cloud-events"
+	probeName := "credential-probe"
+	probeUID := types.UID("probe-uid-e2e")
+	secretName := publisherClientCertsSecret
+	secretUID := types.UID("sec-uid-e2e")
+
+	// setupFake returns a fake clientset with a probe pod, a fixture-
+	// created Secret and a test-labelled SA.
+	setupFake := func(podReactor func(k8stesting.Action) (bool, runtime.Object, error)) *fake.Clientset {
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: probeName, Namespace: ns, UID: probeUID}}
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: secretName, Namespace: ProducerNamespace,
+				UID: secretUID, ResourceVersion: "1",
+				Labels: map[string]string{testOwnerLabel: testOwnerValue},
+			},
+			Data: map[string][]byte{"tls.crt": []byte("fixture-cert")},
+		}
+		sa := &corev1.ServiceAccount{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "consumer-sa", Namespace: ns,
+				UID: "sa-uid", Labels: map[string]string{testOwnerLabel: testOwnerValue},
+			},
+		}
+		cs := fake.NewSimpleClientset(pod, secret, sa)
+		if podReactor != nil {
+			cs.PrependReactor("delete", "pods", podReactor)
+		}
+		return cs
+	}
+
+	// setupFixture sets the global activeFixture and newCleanupActionsForBuild.
+	setupFixture := func(cs *fake.Clientset) (cleanup func() error, restore func()) {
+		origFixture := activeFixture
+		origActions := newCleanupActionsForBuild
+		origNS := ConsumerNamespace
+		origTimeout := PendingProbeWaitTimeout
+		PendingProbeWaitTimeout = 100 * time.Millisecond // fast test feedback
+		activeFixture = &securedFixtureState{
+			nsName: ns,
+			pubSecret: pubInputState{
+				mutated: true, created: true,
+				lastWriteUID: secretUID, lastWriteRV: "1",
+			},
+		}
+		ConsumerNamespace = ns
+		newCleanupActionsForBuild = func(_ kubernetes.Interface, nsArg, podName string, podUID, nsUID types.UID,
+			origS *corev1.Secret, origCM *corev1.ConfigMap) CleanupActions {
+			return NewProdCleanupActions(cs, nsArg, podName, podUID, nsUID, origS, origCM)
+		}
+		var uid types.UID // no consumer pod created by this test
+		cb := buildSecuredCleanup(nil, nil, &uid)
+		restore = func() {
+			activeFixture = origFixture
+			newCleanupActionsForBuild = origActions
+			ConsumerNamespace = origNS
+			PendingProbeWaitTimeout = origTimeout
+		}
+		return cb, restore
+	}
+
+	t.Run("forbidden delete: probe error, fixture resources preserved", func(t *testing.T) {
+		cs := setupFake(func(action k8stesting.Action) (bool, runtime.Object, error) {
+			da := action.(k8stesting.DeleteActionImpl)
+			if da.Name == probeName {
+				return true, nil, kerrors.NewForbidden(corev1.Resource("pods"), probeName, fmt.Errorf("RBAC denied"))
+			}
+			return false, nil, nil
+		})
+		cleanup, restore := setupFixture(cs)
+		defer restore()
+
+		// Run production probe cleanup.
+		err := CleanupProbePod(cs, ns, probeName, probeUID, 100*time.Millisecond)
+		if err == nil {
+			t.Fatal("expected error from forbidden delete")
+		}
+		if !strings.Contains(err.Error(), probeName) || !strings.Contains(err.Error(), string(probeUID)) {
+			t.Errorf("error should name pod and UID: %v", err)
+		}
+		if len(activeFixture.pendingProbes) == 0 {
+			t.Fatal("pending probe should be registered")
+		}
+
+		// Run fixture cleanup — should return error (pending probe).
+		cs.ClearActions()
+		cleanupErr := cleanup()
+		if cleanupErr == nil {
+			t.Fatal("fixture cleanup should return error (pending probe)")
+		}
+		// Assert: no delete on the fixture's Secret or SA.
+		for _, action := range cs.Actions() {
+			if action.GetVerb() == "delete" {
+				res := action.GetResource().Resource
+				if res == "secrets" || res == "serviceaccounts" {
+					t.Errorf("fixture cleanup should NOT delete %s while probe is pending: %v", res, action)
+				}
+			}
+		}
+	})
+
+	t.Run("termination timeout: probe error, fixture resources preserved", func(t *testing.T) {
+		// Pod delete succeeds but pod stays (GET still returns it).
+		cs := setupFake(nil) // default delete removes from tracker
+		// Re-add the pod so GET finds it after delete (simulates stuck pod).
+		cs.PrependReactor("delete", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			// Accept the delete but don't remove from tracker.
+			return true, nil, nil
+		})
+		cleanup, restore := setupFixture(cs)
+		defer restore()
+
+		err := CleanupProbePod(cs, ns, probeName, probeUID, 100*time.Millisecond)
+		if err == nil {
+			t.Fatal("expected timeout error")
+		}
+		if !strings.Contains(err.Error(), "termination timeout") {
+			t.Errorf("error should mention timeout: %v", err)
+		}
+		if len(activeFixture.pendingProbes) == 0 {
+			t.Fatal("pending probe should be registered")
+		}
+
+		cs.ClearActions()
+		cleanupErr := cleanup()
+		if cleanupErr == nil {
+			t.Fatal("fixture cleanup should return error (pending probe)")
+		}
+		for _, action := range cs.Actions() {
+			if action.GetVerb() == "delete" {
+				res := action.GetResource().Resource
+				if res == "secrets" || res == "serviceaccounts" {
+					t.Errorf("fixture cleanup should NOT delete %s while probe is pending: %v", res, action)
+				}
+			}
+		}
+	})
+
+	t.Run("happy path: probe gone, fixture resources deleted", func(t *testing.T) {
+		cs := setupFake(nil) // default: delete removes pod from tracker
+		cleanup, restore := setupFixture(cs)
+		defer restore()
+
+		err := CleanupProbePod(cs, ns, probeName, probeUID, 1*time.Second)
+		if err != nil {
+			t.Fatalf("expected nil, got: %v", err)
+		}
+		if len(activeFixture.pendingProbes) != 0 {
+			t.Errorf("no pending probes expected, got %d", len(activeFixture.pendingProbes))
+		}
+
+		cs.ClearActions()
+		cleanupErr := cleanup()
+		if cleanupErr != nil {
+			t.Fatalf("fixture cleanup should succeed: %v", cleanupErr)
+		}
+		// The fixture-created Secret should be deleted.
+		secretDeleted := false
+		for _, action := range cs.Actions() {
+			if action.GetVerb() == "delete" && action.GetResource().Resource == "secrets" {
+				secretDeleted = true
+			}
+		}
+		if !secretDeleted {
+			t.Error("fixture cleanup should delete the fixture-created Secret")
+		}
+	})
+}

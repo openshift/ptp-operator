@@ -1808,38 +1808,25 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 						context.Background(), pod, metav1.CreateOptions{})
 					Expect(createErr).NotTo(HaveOccurred(), "could not create credential probe pod")
 					probeUID := credProbePod.UID
-					DeferCleanup(func() {
-						delOpts := event.ProbeDeleteOptions(probeUID)
-						_ = client.Client.CoreV1().Pods(event.ConsumerNamespace).Delete(
-							context.Background(), "credential-probe", delOpts)
-						_ = event.WaitForPodGoneByUIDExported(event.ConsumerNamespace, "credential-probe", probeUID, event.ProbeTerminationTimeout)
+					DeferCleanup(func() error {
+						return event.CleanupProbePod(client.Client, event.ConsumerNamespace, "credential-probe", probeUID, event.ProbeTerminationTimeout)
 					})
 					Expect(pods.WaitForCondition(client.Client, credProbePod, v1core.ContainersReady,
 						v1core.ConditionTrue, 2*time.Minute)).To(Succeed(), "credential probe pod not ready")
 
 					// 3. Wait for the authenticated readiness probe to return
-					// HTTP 200 before any credential test case runs.
+					// HTTP 200 before any credential test case runs. Reuses
+					// the same PublisherAcceptsBothCredentials helper and
+					// PublisherServiceHost URL builder used by the test cases.
 					By("Waiting for authenticated subscriptions endpoint to return HTTP 200")
-					subsURL := fmt.Sprintf("https://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043/api/ocloudNotifications/v2/subscriptions",
-						nodeName, pkg.PtpLinuxDaemonNamespace)
-					curlCmd := []string{"sh", "-c",
-						"curl -sS --max-time 10" +
-							" --cert /certs/client/tls.crt" +
-							" --key /certs/client/tls.key" +
-							" --cacert /certs/ca/ca-bundle.crt" +
-							" -H \"Authorization: Bearer $(cat /var/run/event-api-token/token)\"" +
-							" -o /dev/null -w '%{http_code}'" +
-							" " + subsURL}
 					deadline := time.Now().Add(2 * time.Minute)
 					var lastStatus int
 					for time.Now().Before(deadline) {
-						buf, _, execErr := pods.ExecCommand(client.Client, false, credProbePod, event.TrustProbeContainerName, curlCmd)
+						s, execErr := event.PublisherAcceptsBothCredentials(credProbePod, event.TrustProbeContainerName, nodeName)
 						if execErr == nil {
-							if s, parseErr := event.ParseProbeHTTPStatus(buf.String()); parseErr == nil {
-								lastStatus = s
-								if s == 200 {
-									break
-								}
+							lastStatus = s
+							if s == 200 {
+								break
 							}
 						}
 						time.Sleep(5 * time.Second)

@@ -499,15 +499,12 @@ func DeployConsumer(nodeNameFull string) (cleanup func() error, err error) {
 // consumer pod until it responds OK, then waits for the consumer app to log
 // "waiting for events" confirming it has finished initialization.
 func WaitForConsumerReady(nodeNameFull string) error {
-	nodeName := nodeNameFull
-	if nodeNameFull != "" && strings.Contains(nodeNameFull, ".") {
-		nodeName = strings.Split(nodeName, ".")[0]
-	}
 	scheme := "http"
 	if Secured() {
 		scheme = "https"
 	}
-	publisherHealthURL := fmt.Sprintf("%s://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043/api/ocloudNotifications/v2/health", scheme, nodeName, ProducerNamespace)
+	publisherHealthURL := fmt.Sprintf("%s://%s/api/ocloudNotifications/v2/health",
+		scheme, PublisherServiceHost(nodeNameFull))
 	logrus.Infof("Waiting for publisher to become ready at %s", publisherHealthURL)
 
 	consumerPod, err := testclient.Client.Pods(ConsumerNamespace).Get(context.TODO(), ConsumerPodName, metav1.GetOptions{})
@@ -1390,13 +1387,9 @@ func BuildCurrentStateProbePod(ns, image string) *corev1.Pod {
 }
 
 func VerifyCurrentStateGET(publisherPod *corev1.Pod, resourcePath, expectedEventType string) (returnErr error) {
-	nodeName := publisherPod.Spec.NodeName
-	if strings.Contains(nodeName, ".") {
-		nodeName = strings.SplitN(nodeName, ".", 2)[0]
-	}
-	csURL := fmt.Sprintf("https://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043"+
-		"/api/ocloudNotifications/v2/%s/CurrentState",
-		nodeName, ProducerNamespace, strings.TrimPrefix(resourcePath, "/"))
+	csURL := fmt.Sprintf("https://%s/api/ocloudNotifications/v2/%s/CurrentState",
+		PublisherServiceHost(publisherPod.Spec.NodeName),
+		strings.TrimPrefix(resourcePath, "/"))
 
 	// Reuse the cloud-event-proxy image (has curl) from an existing daemon pod.
 	probeImage, imgErr := GetCloudEventProxyImageFromPod()
@@ -1458,6 +1451,34 @@ func VerifyCurrentStateGET(publisherPod *corev1.Pod, resourcePath, expectedEvent
 		return fmt.Errorf("CurrentState event type %q does not match expected %q", eventType, expectedEventType)
 	}
 	logrus.Infof("CurrentState GET succeeded: HTTP %d, type=%s", status, eventType)
+	return nil
+}
+
+// RegisterPendingProbe registers a probe pod whose termination wait
+// failed so the fixture cleanup waits for it before releasing deps.
+// Called from test specs (different package) that can't access activeFixture.
+func RegisterPendingProbe(name string, uid types.UID) {
+	if activeFixture != nil {
+		activeFixture.pendingProbes = append(activeFixture.pendingProbes, pendingProbe{name: name, uid: uid})
+	}
+}
+
+// CleanupProbePod deletes the probe pod with UID precondition +
+// GracePeriodSeconds=0, waits for termination, and registers a pending
+// probe on failure. This is the production cleanup path used by the
+// credential-probe DeferCleanup in ptp.go.
+func CleanupProbePod(cs kubernetes.Interface, ns, name string, uid types.UID, timeout time.Duration) error {
+	delOpts := ProbeDeleteOptions(uid)
+	delErr := cs.CoreV1().Pods(ns).Delete(context.TODO(), name, delOpts)
+	if delErr != nil && !kerrors.IsNotFound(delErr) {
+		RegisterPendingProbe(name, uid)
+		return fmt.Errorf("delete probe pod %s (UID %s): %w", name, uid, delErr)
+	}
+	waitErr := waitForPodGoneByUIDWithClient(cs, ns, name, uid, timeout)
+	if waitErr != nil {
+		RegisterPendingProbe(name, uid)
+		return fmt.Errorf("probe pod %s (UID %s) termination timeout: %w", name, uid, waitErr)
+	}
 	return nil
 }
 

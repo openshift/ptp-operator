@@ -112,6 +112,11 @@ type pendingProbe struct {
 // on probe pods (which is 0) so a normal deletion never hits this.
 const ProbeTerminationTimeout = 120 * time.Second
 
+// PendingProbeWaitTimeout is the budget for waiting for a pending probe
+// in the fixture cleanup. Defaults to ProbeTerminationTimeout; tests
+// override it for fast feedback.
+var PendingProbeWaitTimeout = ProbeTerminationTimeout
+
 // activeFixture is the current fixture state during setup. It is set by
 // DeploySecuredConsumer and cleared by cleanup. ProvisionSecuredCerts
 // and probe helpers write to it. This is a transitional bridge:
@@ -547,16 +552,22 @@ func probePublisherMTLS(nodeNameFull string, deadline time.Time) (returnErr erro
 		lastHTTPStatus, strings.TrimSpace(lastStderr), lastExecErr)
 }
 
+// PublisherServiceHost returns the host:port of the publisher's per-node
+// Service. The operator names the Service after the FIRST DNS label of
+// the node name (controllers/event_serving_cert.go:34:
+// short := strings.Split(node.Name, ".")[0]). E.g. worker-0.example.com
+// gives ptp-event-publisher-service-worker-0.<ns>.svc.cluster.local:9043.
+func PublisherServiceHost(nodeNameFull string) string {
+	shortName := strings.Split(nodeNameFull, ".")[0]
+	return fmt.Sprintf("ptp-event-publisher-service-%s.%s.svc.cluster.local:9043",
+		shortName, ProducerNamespace)
+}
+
 // publisherSubscriptionsURL returns the HTTPS URL for the publisher's
 // subscriptions endpoint on the given node.
 func publisherSubscriptionsURL(nodeNameFull string) string {
-	nodeName := nodeNameFull
-	if strings.Contains(nodeNameFull, ".") {
-		nodeName = strings.SplitN(nodeNameFull, ".", 2)[0]
-	}
-	return fmt.Sprintf("https://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043"+
-		"/api/ocloudNotifications/v2/subscriptions",
-		nodeName, ProducerNamespace)
+	return "https://" + PublisherServiceHost(nodeNameFull) +
+		"/api/ocloudNotifications/v2/subscriptions"
 }
 
 // trustProbeCurlCmd builds a curl command that probes the publisher's
@@ -1115,15 +1126,6 @@ func buildSecuredCleanup(origPubSecret *corev1.Secret, origPubCACM *corev1.Confi
 			fixNS = ConsumerNamespace // fallback for tests
 		}
 
-		// Wait for any pending probe pods before releasing dependencies.
-		for _, pp := range fix.pendingProbes {
-			if waitErr := waitForPodGoneByUID(fixNS, pp.name, pp.uid, ProbeTerminationTimeout); waitErr != nil {
-				logrus.Warnf("pending probe %s (UID %s) still running: %v (preserving deps)", pp.name, pp.uid, waitErr)
-				return fmt.Errorf("pending probe pod %s (UID %s) still running: %w", pp.name, pp.uid, waitErr)
-			}
-		}
-		fix.pendingProbes = nil
-
 		uid := types.UID("")
 		if podUID != nil {
 			uid = *podUID
@@ -1134,6 +1136,26 @@ func buildSecuredCleanup(origPubSecret *corev1.Secret, origPubCACM *corev1.Confi
 		actions := newCleanupActionsForBuild(
 			client.Client, fixNS, ConsumerPodName, uid, fix.nsUID,
 			origPubSecret, origPubCACM)
+
+		// Wait for any pending probe pods before releasing dependencies.
+		// Use the actions' clientset so unit tests with a fake work.
+		// PendingProbeWaitTimeout can be overridden in tests for fast feedback.
+		timeout := PendingProbeWaitTimeout
+		prodActions, hasProd := actions.(*prodCleanupActions)
+		for _, pp := range fix.pendingProbes {
+			var waitErr error
+			if hasProd {
+				waitErr = waitForPodGoneByUIDWithClient(prodActions.cs, fixNS, pp.name, pp.uid, timeout)
+			} else {
+				waitErr = waitForPodGoneByUID(fixNS, pp.name, pp.uid, timeout)
+			}
+			if waitErr != nil {
+				logrus.Warnf("pending probe %s (UID %s) still running: %v (preserving deps)", pp.name, pp.uid, waitErr)
+				return fmt.Errorf("pending probe pod %s (UID %s) still running: %w", pp.name, pp.uid, waitErr)
+			}
+		}
+		fix.pendingProbes = nil
+
 		err := BuildCleanupFunc(actions)()
 		if err == nil {
 			activeFixture = nil
@@ -1392,12 +1414,7 @@ func buildSecuredConsumerPod(nodeNameFull string) corev1.Pod {
 // signal: the function returns 0 to indicate the connection was refused
 // at the transport layer.
 func PublisherRejectsUnauthenticated(publisherPod *corev1.Pod, nodeNameFull string) (int, error) {
-	nodeName := nodeNameFull
-	if strings.Contains(nodeNameFull, ".") {
-		nodeName = strings.SplitN(nodeNameFull, ".", 2)[0]
-	}
-	url := fmt.Sprintf("https://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043/api/ocloudNotifications/v2/subscriptions",
-		nodeName, ProducerNamespace)
+	url := publisherSubscriptionsURL(nodeNameFull)
 
 	// -sS suppresses the progress meter but shows error messages so
 	// IsCertificateRejection can inspect the stderr text.
@@ -1412,12 +1429,7 @@ func PublisherRejectsUnauthenticated(publisherPod *corev1.Pod, nodeNameFull stri
 // required) or reject at the TLS level if the cert alone is insufficient.
 // credentialProbeURL builds the publisher subscriptions URL for the given node.
 func credentialProbeURL(nodeNameFull string) string {
-	nodeName := nodeNameFull
-	if strings.Contains(nodeNameFull, ".") {
-		nodeName = strings.SplitN(nodeNameFull, ".", 2)[0]
-	}
-	return fmt.Sprintf("https://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043/api/ocloudNotifications/v2/subscriptions",
-		nodeName, ProducerNamespace)
+	return publisherSubscriptionsURL(nodeNameFull)
 }
 
 // PublisherRejectsCertOnly sends a request with the consumer's client
