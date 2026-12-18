@@ -26,6 +26,12 @@
 #
 set -euo pipefail
 
+# Migration guard: SECURED was renamed to ENABLE_EVENT_AUTH.
+if [[ -n "${SECURED:-}" ]]; then
+  echo "ERROR: SECURED is no longer supported. Use ENABLE_EVENT_AUTH=true instead." >&2
+  exit 1
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GINKGO_HEADLINE_REWRITE="${SCRIPT_DIR}/ginkgo-headline-rewrite.sh"
 

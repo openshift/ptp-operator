@@ -313,29 +313,21 @@ func ProvisionSecuredCerts(nodeNameFull string) error {
 		if !kerrors.IsAlreadyExists(err) {
 			return fmt.Errorf("create publisher client cert: %w", err)
 		}
-		// AlreadyExists: if the Secret was absent at snapshot time, it
-		// appeared between snapshot and provision — original state is
-		// unknown, so refuse to modify it.
-		if err := CheckSecretNotAppearedBeforeProvision(activeFixture.origSecret, publisherClientCertsSecret); err != nil {
-			return err
-		}
-		// Read the existing Secret to preserve its type (immutable field).
+		// AlreadyExists: GET the existing Secret and check ownership.
 		existing, getErr := client.Client.CoreV1().Secrets(ProducerNamespace).Get(ctx, publisherClientCertsSecret, metav1.GetOptions{})
 		if getErr != nil {
 			return fmt.Errorf("get existing publisher client cert: %w", getErr)
 		}
-		// Verify the object hasn't been replaced since the snapshot.
-		if activeFixture.origSecret != nil &&
-			(existing.UID != activeFixture.origSecret.UID || existing.ResourceVersion != activeFixture.origSecret.ResourceVersion) {
-			return fmt.Errorf("publisher Secret %s changed between snapshot (UID=%s RV=%s) and provisioning (UID=%s RV=%s)",
-				publisherClientCertsSecret,
-				activeFixture.origSecret.UID, activeFixture.origSecret.ResourceVersion,
-				existing.UID, existing.ResourceVersion)
+		if !IsTestOwned(existing.Labels) {
+			// Pre-existing credential not owned by the test — refuse to
+			// overwrite. Secured conformance requires a dedicated publisher
+			// (Kind CI creates none; provision-event-certs.sh no longer
+			// pre-creates them).
+			return fmt.Errorf("publisher client Secret %s exists and is not test-owned; secured conformance requires a dedicated publisher (no pre-existing credentials)",
+				publisherClientCertsSecret)
 		}
+		// Test-owned leftover from a previous run — safe to update.
 		existing.Data = pubSecret.Data
-		if existing.Labels == nil {
-			existing.Labels = map[string]string{}
-		}
 		existing.Labels[testOwnerLabel] = testOwnerValue
 		updated, updErr := client.Client.CoreV1().Secrets(ProducerNamespace).Update(ctx, existing, metav1.UpdateOptions{})
 		if updErr != nil {
@@ -363,30 +355,20 @@ func ProvisionSecuredCerts(nodeNameFull string) error {
 		if !kerrors.IsAlreadyExists(err) {
 			return fmt.Errorf("create publisher client CA configmap: %w", err)
 		}
-		// AlreadyExists: if absent at snapshot time, it appeared between
-		// snapshot and provision — refuse to modify.
-		if err := CheckConfigMapNotAppearedBeforeProvision(activeFixture.origCACM, publisherClientCAConfigMap); err != nil {
-			return err
-		}
+		// AlreadyExists: GET and check ownership.
 		existingCM, getErr := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Get(ctx, publisherClientCAConfigMap, metav1.GetOptions{})
 		if getErr != nil {
 			return fmt.Errorf("get existing publisher client CA configmap: %w", getErr)
 		}
-		// Verify the object hasn't been replaced since the snapshot.
-		if activeFixture.origCACM != nil &&
-			(existingCM.UID != activeFixture.origCACM.UID || existingCM.ResourceVersion != activeFixture.origCACM.ResourceVersion) {
-			return fmt.Errorf("publisher CA ConfigMap %s changed between snapshot (UID=%s RV=%s) and provisioning (UID=%s RV=%s)",
-				publisherClientCAConfigMap,
-				activeFixture.origCACM.UID, activeFixture.origCACM.ResourceVersion,
-				existingCM.UID, existingCM.ResourceVersion)
+		if !IsTestOwned(existingCM.Labels) {
+			return fmt.Errorf("publisher client CA ConfigMap %s exists and is not test-owned; secured conformance requires a dedicated publisher (no pre-existing credentials)",
+				publisherClientCAConfigMap)
 		}
+		// Test-owned leftover — safe to update.
 		if existingCM.Data == nil {
 			existingCM.Data = map[string]string{}
 		}
 		existingCM.Data["client-ca.crt"] = string(pki.caCertPEM)
-		if existingCM.Labels == nil {
-			existingCM.Labels = map[string]string{}
-		}
 		existingCM.Labels[testOwnerLabel] = testOwnerValue
 		updated, updErr := client.Client.CoreV1().ConfigMaps(ProducerNamespace).Update(ctx, existingCM, metav1.UpdateOptions{})
 		if updErr != nil {
@@ -551,18 +533,22 @@ func probePublisherMTLS(nodeNameFull string, deadline time.Time) (returnErr erro
 
 	var lastStderr string
 	var lastExecErr error
+	var lastHTTPStatus int
 	for time.Now().Before(deadline) {
 		cmd := trustProbeCurlCmd(publisherURL)
 		stdout, stderr, execErr := pods.ExecCommand(client.Client, false, podInstance, trustProbeContainerName, cmd)
 		stderrStr := stderr.String()
 
 		if execErr == nil {
-			logrus.Infof("Publisher mTLS probe succeeded (HTTP %s); trust bundle reloaded",
-				strings.TrimSpace(stdout.String()))
-			return nil
-		}
-
-		if IsTLSTrustError(stderrStr) {
+			httpStatus, parseErr := ParseProbeHTTPStatus(stdout.String())
+			if parseErr == nil && httpStatus == 200 {
+				logrus.Infof("Publisher mTLS probe succeeded (HTTP %d); trust bundle reloaded", httpStatus)
+				return nil
+			}
+			// Curl ran but got a non-200 status (e.g. 401/403/503); retry.
+			lastHTTPStatus = httpStatus
+			logrus.Infof("Publisher mTLS probe returned HTTP %d (need 200); retrying", httpStatus)
+		} else if IsTLSTrustError(stderrStr) {
 			logrus.Infof("Publisher CA bundle not yet reloaded by CEP (expected): %s",
 				strings.TrimSpace(stderrStr))
 		} else {
@@ -575,9 +561,9 @@ func probePublisherMTLS(nodeNameFull string, deadline time.Time) (returnErr erro
 		time.Sleep(5 * time.Second)
 	}
 
-	return fmt.Errorf("publisher mTLS probe timed out; publisher did not accept consumer "+
-		"client cert within deadline; last curl stderr: %s, last error: %v",
-		strings.TrimSpace(lastStderr), lastExecErr)
+	return fmt.Errorf("publisher mTLS probe timed out; publisher did not return HTTP 200 "+
+		"within deadline; last HTTP status: %d, last curl stderr: %s, last error: %v",
+		lastHTTPStatus, strings.TrimSpace(lastStderr), lastExecErr)
 }
 
 // publisherSubscriptionsURL returns the HTTPS URL for the publisher's
@@ -595,6 +581,22 @@ func publisherSubscriptionsURL(nodeNameFull string) string {
 // trustProbeCurlCmd builds a curl command that probes the publisher's
 // mTLS endpoint using the consumer's client certificate, the CA bundle
 // for server verification, and a projected ServiceAccount bearer token.
+// ParseProbeHTTPStatus extracts the HTTP status code from curl output
+// produced with -w '%{http_code}' (the last line of output).
+func ParseProbeHTTPStatus(curlOutput string) (int, error) {
+	s := strings.TrimSpace(curlOutput)
+	if s == "" {
+		return 0, fmt.Errorf("empty probe output")
+	}
+	lines := strings.Split(s, "\n")
+	statusLine := strings.TrimSpace(lines[len(lines)-1])
+	status, err := strconv.Atoi(statusLine)
+	if err != nil {
+		return 0, fmt.Errorf("non-numeric HTTP status %q: %w", statusLine, err)
+	}
+	return status, nil
+}
+
 func trustProbeCurlCmd(publisherURL string) []string {
 	return []string{"sh", "-c",
 		"curl -sS --max-time 10" +
@@ -750,6 +752,40 @@ type ResourceGetter func(name string) (interface{}, error)
 // IsTestOwned reports whether the object carries the test-owner label.
 func IsTestOwned(labels map[string]string) bool {
 	return labels[testOwnerLabel] == testOwnerValue
+}
+
+// CheckPublisherSecretOwnership verifies that the named Secret either
+// does not exist (NotFound → nil) or is test-owned. If it exists but
+// is NOT test-owned, it returns an error. Used by ProvisionSecuredCerts
+// and unit tests to enforce the R2 ownership guard.
+func CheckPublisherSecretOwnership(cs kubernetes.Interface, name, ns string) error {
+	existing, err := cs.CoreV1().Secrets(ns).Get(context.TODO(), name, metav1.GetOptions{})
+	if kerrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("get %s: %w", name, err)
+	}
+	if !IsTestOwned(existing.Labels) {
+		return fmt.Errorf("publisher client Secret %s exists and is not test-owned; secured conformance requires a dedicated publisher (no pre-existing credentials)", name)
+	}
+	return nil
+}
+
+// CheckPublisherConfigMapOwnership is the ConfigMap variant of
+// CheckPublisherSecretOwnership.
+func CheckPublisherConfigMapOwnership(cs kubernetes.Interface, name, ns string) error {
+	existing, err := cs.CoreV1().ConfigMaps(ns).Get(context.TODO(), name, metav1.GetOptions{})
+	if kerrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("get %s: %w", name, err)
+	}
+	if !IsTestOwned(existing.Labels) {
+		return fmt.Errorf("publisher client CA ConfigMap %s exists and is not test-owned; secured conformance requires a dedicated publisher (no pre-existing credentials)", name)
+	}
+	return nil
 }
 
 // SnapshotPublisherInputs reads the current publisher client Secret and
@@ -1190,7 +1226,7 @@ func restoreOrDeletePublisherInput(ctx context.Context, origSecret *corev1.Secre
 }
 
 // restoreOrDeletePublisherInputWithClient is the injectable version for unit testing.
-func restoreOrDeletePublisherInputWithClient(cs kubernetes.Interface, ctx context.Context, origSecret *corev1.Secret, origCM *corev1.ConfigMap) []error {
+func restoreOrDeletePublisherInputWithClient(cs kubernetes.Interface, ctx context.Context, _ *corev1.Secret, _ *corev1.ConfigMap) []error {
 	// Clear each mutation flag only after its own restore/delete succeeds,
 	// so a retry finishes the failed input without redoing the successful one.
 	var errs []error
@@ -1222,32 +1258,12 @@ func restoreOrDeletePublisherInputWithClient(cs kubernetes.Interface, ctx contex
 				activeFixture.pubSecret = pubInputState{}
 			}
 		}
-	} else if origSecret != nil {
-		// Fixture updated a pre-existing Secret — restore from snapshot.
-		existing, err := cs.CoreV1().Secrets(ProducerNamespace).Get(ctx, publisherClientCertsSecret, metav1.GetOptions{})
-		if err != nil && !kerrors.IsNotFound(err) {
-			errs = append(errs, fmt.Errorf("get publisher Secret for restore: %w", err))
-		} else if kerrors.IsNotFound(err) {
-			// The pre-existing Secret was deleted externally — we cannot
-			// restore it because the identity has changed. Return error
-			// instead of recreating (the original context is gone).
-			errs = append(errs, fmt.Errorf("publisher Secret %s deleted externally; original state cannot be restored",
-				publisherClientCertsSecret))
-		} else if existing.UID != activeFixture.pubSecret.lastWriteUID || existing.ResourceVersion != activeFixture.pubSecret.lastWriteRV {
-			errs = append(errs, fmt.Errorf("publisher Secret %s modified since fixture write (UID %s/%s RV %s/%s)",
-				publisherClientCertsSecret, existing.UID, activeFixture.pubSecret.lastWriteUID,
-				existing.ResourceVersion, activeFixture.pubSecret.lastWriteRV))
-		} else {
-			existing.Data = origSecret.Data
-			existing.Labels = origSecret.Labels
-			existing.Annotations = origSecret.Annotations
-			if _, updErr := cs.CoreV1().Secrets(ProducerNamespace).Update(ctx, existing, metav1.UpdateOptions{}); updErr != nil {
-				errs = append(errs, fmt.Errorf("restore publisher Secret: %w", updErr))
-			} else {
-				activeFixture.pubSecret = pubInputState{}
-			}
-		}
 	}
+	// NOTE: the restore branch for origSecret != nil (fixture updated a
+	// pre-existing input) is removed. With R2, ProvisionSecuredCerts
+	// refuses non-test-owned resources, and SnapshotPublisherInputs
+	// rejects test-owned leftovers, so origSecret can never be non-nil
+	// when cleanup runs.
 
 	if !activeFixture.pubCACM.mutated {
 		// ConfigMap was never written by this fixture — leave it untouched.
@@ -1275,29 +1291,9 @@ func restoreOrDeletePublisherInputWithClient(cs kubernetes.Interface, ctx contex
 				activeFixture.pubCACM = pubInputState{}
 			}
 		}
-	} else if origCM != nil {
-		existing, err := cs.CoreV1().ConfigMaps(ProducerNamespace).Get(ctx, publisherClientCAConfigMap, metav1.GetOptions{})
-		if err != nil && !kerrors.IsNotFound(err) {
-			errs = append(errs, fmt.Errorf("get publisher CA ConfigMap for restore: %w", err))
-		} else if kerrors.IsNotFound(err) {
-			errs = append(errs, fmt.Errorf("publisher CA ConfigMap %s deleted externally; original state cannot be restored",
-				publisherClientCAConfigMap))
-		} else if existing.UID != activeFixture.pubCACM.lastWriteUID || existing.ResourceVersion != activeFixture.pubCACM.lastWriteRV {
-			errs = append(errs, fmt.Errorf("publisher CA ConfigMap %s modified since fixture write (UID %s/%s RV %s/%s)",
-				publisherClientCAConfigMap, existing.UID, activeFixture.pubCACM.lastWriteUID,
-				existing.ResourceVersion, activeFixture.pubCACM.lastWriteRV))
-		} else {
-			existing.Data = origCM.Data
-			existing.BinaryData = origCM.BinaryData
-			existing.Labels = origCM.Labels
-			existing.Annotations = origCM.Annotations
-			if _, updErr := cs.CoreV1().ConfigMaps(ProducerNamespace).Update(ctx, existing, metav1.UpdateOptions{}); updErr != nil {
-				errs = append(errs, fmt.Errorf("restore publisher CA ConfigMap: %w", updErr))
-			} else {
-				activeFixture.pubCACM = pubInputState{}
-			}
-		}
 	}
+	// NOTE: the restore branch for origCM != nil is removed (same
+	// reasoning as the Secret restore — unreachable after R2).
 	return errs
 }
 
@@ -1455,6 +1451,75 @@ func PublisherRejectsUnauthenticated(publisherPod *corev1.Pod, nodeNameFull stri
 	command := UnauthenticatedProbeCurlArgs(url)
 
 	stdout, stderr, err := pods.ExecCommand(client.Client, false, publisherPod, pkg.PtpContainerName, command)
+	return ClassifyUnauthResponse(stdout.String(), stderr.String(), err)
+}
+
+// PublisherRejectsCertOnly sends a request with the publisher's client
+// cert but no bearer token. The publisher should return 401/403 (OAuth
+// required) or reject at the TLS level if the cert alone is insufficient.
+func PublisherRejectsCertOnly(publisherPod *corev1.Pod, nodeNameFull string) (int, error) {
+	nodeName := nodeNameFull
+	if strings.Contains(nodeNameFull, ".") {
+		nodeName = strings.SplitN(nodeNameFull, ".", 2)[0]
+	}
+	url := fmt.Sprintf("https://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043/api/ocloudNotifications/v2/subscriptions",
+		nodeName, ProducerNamespace)
+	// Client cert + key, no bearer token. Verify server cert with the
+	// publisher CA bundle (no -k) so an untrusted server can't pass.
+	command := []string{"sh", "-c",
+		"curl -sS --max-time 10" +
+			" --cacert /etc/cloud-event-proxy/ca-bundle/ca-bundle.crt" +
+			" --cert /etc/cloud-event-proxy/client-certs/tls.crt" +
+			" --key /etc/cloud-event-proxy/client-certs/tls.key" +
+			" -o /dev/null -w '%{http_code}'" +
+			" " + url}
+	stdout, stderr, err := pods.ExecCommand(client.Client, false, publisherPod, pkg.EventProxyContainerName, command)
+	return ClassifyUnauthResponse(stdout.String(), stderr.String(), err)
+}
+
+// PublisherRejectsTokenOnly sends a request with a bearer token but no
+// client cert. The publisher's mTLS should reject at the TLS handshake
+// (certificate required).
+func PublisherRejectsTokenOnly(publisherPod *corev1.Pod, nodeNameFull string) (int, error) {
+	nodeName := nodeNameFull
+	if strings.Contains(nodeNameFull, ".") {
+		nodeName = strings.SplitN(nodeNameFull, ".", 2)[0]
+	}
+	url := fmt.Sprintf("https://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043/api/ocloudNotifications/v2/subscriptions",
+		nodeName, ProducerNamespace)
+	// Bearer token only, no client cert. Verify server cert with the
+	// publisher CA bundle (no -k). The publisher's mTLS should reject
+	// at the TLS handshake (certificate required).
+	command := []string{"sh", "-c",
+		"curl -sS --max-time 10" +
+			" --cacert /etc/cloud-event-proxy/ca-bundle/ca-bundle.crt" +
+			" -H \"Authorization: Bearer $(cat /var/run/event-api-token/token)\"" +
+			" -o /dev/null -w '%{http_code}'" +
+			" " + url}
+	stdout, stderr, err := pods.ExecCommand(client.Client, false, publisherPod, pkg.EventProxyContainerName, command)
+	return ClassifyUnauthResponse(stdout.String(), stderr.String(), err)
+}
+
+// PublisherAcceptsBothCredentials sends a request with both the client
+// cert and bearer token. The publisher should return 200.
+func PublisherAcceptsBothCredentials(publisherPod *corev1.Pod, nodeNameFull string) (int, error) {
+	nodeName := nodeNameFull
+	if strings.Contains(nodeNameFull, ".") {
+		nodeName = strings.SplitN(nodeNameFull, ".", 2)[0]
+	}
+	url := fmt.Sprintf("https://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043/api/ocloudNotifications/v2/subscriptions",
+		nodeName, ProducerNamespace)
+	// Both credentials. Verify server cert with the publisher CA bundle
+	// (no -k) so an untrusted server can't pass the 'both succeed' check.
+	command := []string{"sh", "-c",
+		"curl -sS --max-time 10" +
+			" --cacert /etc/cloud-event-proxy/ca-bundle/ca-bundle.crt" +
+			" --cert /etc/cloud-event-proxy/client-certs/tls.crt" +
+			" --key /etc/cloud-event-proxy/client-certs/tls.key" +
+			" -H \"Authorization: Bearer $(cat /var/run/event-api-token/token)\"" +
+			" -o /dev/null -w '%{http_code}'" +
+			" " + url}
+	stdout, stderr, err := pods.ExecCommand(client.Client, false, publisherPod, pkg.EventProxyContainerName, command)
 	return ClassifyUnauthResponse(stdout.String(), stderr.String(), err)
 }
 

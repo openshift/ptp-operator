@@ -101,44 +101,59 @@ EOF
   echo "  Created serving cert Secret ${SECRET}"
 done
 
-# Publisher client cert (for mTLS callbacks to consumers).
-openssl ecparam -genkey -name prime256v1 -noout \
-  -out "${CA_DIR}/pub-client.key" 2>/dev/null
-openssl req -new -x509 -key "${CA_DIR}/pub-client.key" \
-  -CA "${CA_DIR}/ca.crt" -CAkey "${CA_DIR}/ca.key" \
-  -out "${CA_DIR}/pub-client.crt" -days 1 \
-  -subj "/O=ptp-operator-ci/CN=publisher-client" 2>/dev/null
+# Publisher client cert and client CA are NOT created here: the test
+# fixture (DeploySecuredConsumer) owns them. The auth-config template
+# marks the client-certs volume as optional, so the operator starts
+# without them.
 
-kubectl create secret tls ptp-event-publisher-client-tls -n "${NS}" \
-  --cert="${CA_DIR}/pub-client.crt" --key="${CA_DIR}/pub-client.key" \
-  --dry-run=client -o yaml | kubectl apply -f -
-echo "  Created publisher client cert Secret"
-
-# CA bundle ConfigMap: merge the event-auth CA into the bundle the
-# operator reads. If the Service CA ConfigMap already has content
-# (e.g. from cert-manager), concatenate.
-EXISTING_CA=""
-if kubectl get configmap ptp-event-publisher-ca-bundle -n "${NS}" &>/dev/null; then
-  EXISTING_CA=$(kubectl get configmap ptp-event-publisher-ca-bundle -n "${NS}" \
-    -o jsonpath='{.data.ca-bundle\.crt}' 2>/dev/null || true)
-fi
-
-MERGED_CA="${EXISTING_CA}"
-if [[ -n "${MERGED_CA}" ]]; then
-  MERGED_CA+=$'\n'
-fi
-MERGED_CA+="$(cat "${CA_DIR}/ca.crt")"
-
-kubectl create configmap ptp-event-publisher-ca-bundle -n "${NS}" \
-  --from-literal="ca-bundle.crt=${MERGED_CA}" \
-  --dry-run=client -o yaml | kubectl apply -f -
-echo "  Updated CA bundle ConfigMap"
-
-# Also seed the Service CA ConfigMap (inject-cabundle annotation is
-# ignored on Kind) so the operator merge has an input.
+# Seed the Service CA ConfigMap (inject-cabundle annotation is ignored
+# on Kind) so the operator merge has an input.
 kubectl create configmap ptp-event-publisher-service-ca -n "${NS}" \
   --from-literal="service-ca.crt=$(cat "${CA_DIR}/ca.crt")" \
   --dry-run=client -o yaml | kubectl apply -f -
 echo "  Seeded Service CA ConfigMap"
+
+# Wait for the operator to publish the seeded CA into
+# ptp-event-publisher-ca-bundle. The operator watches
+# ptp-event-publisher-service-ca and merges it into the bundle.
+SEEDED_FINGERPRINT=$(openssl x509 -in "${CA_DIR}/ca.crt" -noout -fingerprint -sha256 2>/dev/null \
+  | sed 's/.*=//')
+echo "  Waiting for operator to merge CA (fingerprint: ${SEEDED_FINGERPRINT}) into ptp-event-publisher-ca-bundle..."
+
+BUNDLE_TIMEOUT=120
+BUNDLE_ELAPSED=0
+while (( BUNDLE_ELAPSED < BUNDLE_TIMEOUT )); do
+  BUNDLE_DATA=$(kubectl get configmap ptp-event-publisher-ca-bundle -n "${NS}" \
+    -o jsonpath='{.data.ca-bundle\.crt}' 2>/dev/null || true)
+  if [[ -n "${BUNDLE_DATA}" ]]; then
+    # Check ALL PEM blocks in the bundle for the seeded cert fingerprint.
+    FOUND_IN_BUNDLE=false
+    while IFS= read -r -d '' cert; do
+      FP=$(echo "${cert}" | openssl x509 -noout -fingerprint -sha256 2>/dev/null \
+        | sed 's/.*=//' || true)
+      if [[ "${FP}" == "${SEEDED_FINGERPRINT}" ]]; then
+        FOUND_IN_BUNDLE=true
+        break
+      fi
+    done < <(echo "${BUNDLE_DATA}" | awk '
+      /-----BEGIN CERTIFICATE-----/ { cert=$0; next }
+      /-----END CERTIFICATE-----/   { cert=cert"\n"$0; printf "%s\0", cert; next }
+      cert!=""                       { cert=cert"\n"$0 }
+    ')
+    if [[ "${FOUND_IN_BUNDLE}" == "true" ]]; then
+      echo "  Operator published seeded CA into ptp-event-publisher-ca-bundle"
+      break
+    fi
+  fi
+  sleep 5
+  BUNDLE_ELAPSED=$((BUNDLE_ELAPSED + 5))
+done
+
+if (( BUNDLE_ELAPSED >= BUNDLE_TIMEOUT )); then
+  echo "ERROR: operator did not publish seeded CA into ptp-event-publisher-ca-bundle within ${BUNDLE_TIMEOUT}s" >&2
+  echo "  Expected fingerprint: ${SEEDED_FINGERPRINT}" >&2
+  echo "  Bundle data: ${BUNDLE_DATA:-<empty>}" >&2
+  exit 1
+fi
 
 echo "Event auth certificate provisioning complete"

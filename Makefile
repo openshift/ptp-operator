@@ -14,6 +14,10 @@ VERSION ?= 5.1
 # ENABLE_EVENT_AUTH toggles mTLS + TokenReview on the event publisher.
 # Plain `make deploy` keeps events unsecured; `make deploy-secured` or
 # `make deploy ENABLE_EVENT_AUTH=true` turns authentication on.
+# Migration guard: SECURED was renamed to ENABLE_EVENT_AUTH.
+ifdef SECURED
+$(error SECURED is no longer supported. Use ENABLE_EVENT_AUTH=true instead)
+endif
 ENABLE_EVENT_AUTH ?= false
 
 # CHANNELS define the bundle channels used in the bundle.

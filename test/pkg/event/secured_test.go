@@ -284,6 +284,39 @@ func TestTrustProbeCurlCmd(t *testing.T) {
 	}
 }
 
+func TestParseProbeHTTPStatus(t *testing.T) {
+	tests := []struct {
+		name       string
+		output     string
+		wantStatus int
+		wantErr    bool
+	}{
+		{name: "200", output: "200", wantStatus: 200},
+		{name: "401", output: "401", wantStatus: 401},
+		{name: "multiline with 200", output: "some output\n200", wantStatus: 200},
+		{name: "empty", output: "", wantErr: true},
+		{name: "non-numeric", output: "OK", wantErr: true},
+		{name: "whitespace padded", output: "  200  \n", wantStatus: 200},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			status, err := ParseProbeHTTPStatus(tc.output)
+			if tc.wantErr {
+				if err == nil {
+					t.Errorf("expected error, got status %d", status)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if status != tc.wantStatus {
+				t.Errorf("status = %d, want %d", status, tc.wantStatus)
+			}
+		})
+	}
+}
+
 func TestFindOAuthError(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -718,123 +751,84 @@ func TestSnapshotPublisherInputs(t *testing.T) {
 //     rejects as leftover.
 //  3. After cleanup restores original data AND labels → second snapshot
 //     succeeds (no leftover rejection).
+//
+// TestConsecutiveFixtureSnapshot verifies the delete path for
+// fixture-created inputs: cleanup deletes them, and the second
+// fixture's snapshot succeeds because the inputs are absent.
 func TestConsecutiveFixtureSnapshot(t *testing.T) {
 	ns := "openshift-ptp" // ProducerNamespace default
-	activeFixture = &securedFixtureState{}
+	origFixture := activeFixture
+	defer func() { activeFixture = origFixture }()
 
-	// --- Phase 0: Pre-existing resources without test-owner label ---
-	origSecret := &corev1.Secret{
+	// --- Phase 1: Inputs absent — first snapshot returns nil ---
+	getAbsent := func(name string) (interface{}, error) {
+		return nil, kerrors.NewNotFound(corev1.Resource("secrets"), name)
+	}
+	s1, cm1, err := SnapshotPublisherInputs(getAbsent)
+	if err != nil {
+		t.Fatalf("phase 1: snapshot should succeed when inputs are absent: %v", err)
+	}
+	if s1 != nil || cm1 != nil {
+		t.Fatal("phase 1: snapshot should return nil for absent inputs")
+	}
+
+	// --- Phase 2: First fixture creates inputs (simulating ProvisionSecuredCerts) ---
+	createdSecret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "ptp-event-publisher-client-tls", Namespace: ns,
-			UID: "orig-secret-uid", ResourceVersion: "1",
-			Labels: map[string]string{"app": "original"},
+			UID: "fix1-s-uid", ResourceVersion: "1",
+			Labels: map[string]string{testOwnerLabel: testOwnerValue},
 		},
-		Data: map[string][]byte{"tls.crt": []byte("orig-cert")},
+		Data: map[string][]byte{"tls.crt": []byte("test-cert")},
 	}
-	origCM := &corev1.ConfigMap{
+	createdCM := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "ptp-event-publisher-client-ca", Namespace: ns,
-			UID: "orig-cm-uid", ResourceVersion: "1",
-			Labels: map[string]string{"app": "original"},
+			UID: "fix1-cm-uid", ResourceVersion: "1",
+			Labels: map[string]string{testOwnerLabel: testOwnerValue},
 		},
-		Data: map[string]string{"ca": "orig-bundle"},
+		Data: map[string]string{"ca": "test-bundle"},
+	}
+	cs := fake.NewSimpleClientset(createdSecret, createdCM)
+	activeFixture = &securedFixtureState{
+		pubSecret: pubInputState{mutated: true, created: true,
+			lastWriteUID: "fix1-s-uid", lastWriteRV: "1"},
+		pubCACM: pubInputState{mutated: true, created: true,
+			lastWriteUID: "fix1-cm-uid", lastWriteRV: "1"},
 	}
 
-	// --- Phase 1: First snapshot captures original state ---
-	get1 := func(name string) (interface{}, error) {
+	// --- Phase 3: Cleanup deletes fixture-created inputs ---
+	delErrs := restoreOrDeletePublisherInputWithClient(cs, context.TODO(), nil, nil)
+	if len(delErrs) > 0 {
+		t.Fatalf("phase 3: delete should succeed: %v", delErrs)
+	}
+
+	// Verify deleted.
+	_, sErr := cs.CoreV1().Secrets(ns).Get(context.TODO(), "ptp-event-publisher-client-tls", metav1.GetOptions{})
+	if !kerrors.IsNotFound(sErr) {
+		t.Error("phase 3: Secret should be deleted after cleanup")
+	}
+	_, cmErr := cs.CoreV1().ConfigMaps(ns).Get(context.TODO(), "ptp-event-publisher-client-ca", metav1.GetOptions{})
+	if !kerrors.IsNotFound(cmErr) {
+		t.Error("phase 3: ConfigMap should be deleted after cleanup")
+	}
+
+	// --- Phase 4: Second fixture's snapshot succeeds (inputs absent) ---
+	getAfterDelete := func(name string) (interface{}, error) {
 		switch name {
 		case "ptp-event-publisher-client-tls":
-			return origSecret, nil
+			return nil, kerrors.NewNotFound(corev1.Resource("secrets"), name)
 		case "ptp-event-publisher-client-ca":
-			return origCM, nil
+			return nil, kerrors.NewNotFound(corev1.Resource("configmaps"), name)
 		}
 		return nil, fmt.Errorf("unknown")
 	}
-	s1, cm1, err := SnapshotPublisherInputs(get1)
+	s4, cm4, err := SnapshotPublisherInputs(getAfterDelete)
 	if err != nil {
-		t.Fatalf("phase 1: first snapshot should succeed: %v", err)
+		t.Fatalf("phase 4: second snapshot should succeed: %v", err)
 	}
-	if s1 == nil || cm1 == nil {
-		t.Fatal("phase 1: first snapshot should capture both resources")
-	}
-
-	// --- Phase 2: Simulate provisioning: add test-owner label + test data ---
-	cs := fake.NewSimpleClientset()
-	// Create the "provisioned" objects in the fake (simulating ProvisionSecuredCerts output).
-	testLabelledSecret := origSecret.DeepCopy()
-	testLabelledSecret.Labels[testOwnerLabel] = testOwnerValue
-	testLabelledSecret.Data = map[string][]byte{"tls.crt": []byte("test-cert")}
-	testLabelledCM := origCM.DeepCopy()
-	testLabelledCM.Labels[testOwnerLabel] = testOwnerValue
-	testLabelledCM.Data = map[string]string{"ca": "test-bundle"}
-	_, _ = cs.CoreV1().Secrets(ns).Create(context.TODO(), testLabelledSecret, metav1.CreateOptions{})
-	_, _ = cs.CoreV1().ConfigMaps(ns).Create(context.TODO(), testLabelledCM, metav1.CreateOptions{})
-
-	// Snapshot rejects these as leftover.
-	getLabelled := func(name string) (interface{}, error) {
-		switch name {
-		case "ptp-event-publisher-client-tls":
-			return testLabelledSecret, nil
-		case "ptp-event-publisher-client-ca":
-			return testLabelledCM, nil
-		}
-		return nil, fmt.Errorf("unknown")
-	}
-	_, _, err = SnapshotPublisherInputs(getLabelled)
-	if err == nil || !strings.Contains(err.Error(), "leftover") {
-		t.Fatalf("phase 2: snapshot of test-labelled resources should be rejected as leftover, got: %v", err)
-	}
-
-	// --- Phase 3: Invoke the PRODUCTION restore function ---
-	// Set mutation state to simulate what ProvisionSecuredCerts recorded.
-	activeFixture.pubSecret = pubInputState{mutated: true, created: false,
-		lastWriteUID: origSecret.UID, lastWriteRV: "1"}
-	activeFixture.pubCACM = pubInputState{mutated: true, created: false,
-		lastWriteUID: origCM.UID, lastWriteRV: "1"}
-
-	restoreErrs := restoreOrDeletePublisherInputWithClient(cs, context.TODO(), s1, cm1)
-	if len(restoreErrs) > 0 {
-		t.Fatalf("phase 3: production restore failed: %v", restoreErrs)
-	}
-
-	// --- Phase 4: Verify restored objects in fake clientset ---
-	restoredS, _ := cs.CoreV1().Secrets(ns).Get(context.TODO(), "ptp-event-publisher-client-tls", metav1.GetOptions{})
-	restoredCM, _ := cs.CoreV1().ConfigMaps(ns).Get(context.TODO(), "ptp-event-publisher-client-ca", metav1.GetOptions{})
-	if restoredS == nil || restoredCM == nil {
-		t.Fatal("phase 4: restored resources should exist in fake")
-	}
-	if string(restoredS.Data["tls.crt"]) != "orig-cert" {
-		t.Errorf("phase 4: Secret data = %q, want %q", string(restoredS.Data["tls.crt"]), "orig-cert")
-	}
-	if restoredS.Labels[testOwnerLabel] != "" {
-		t.Error("phase 4: Secret should not have test-owner label after restore")
-	}
-	if restoredS.Labels["app"] != "original" {
-		t.Error("phase 4: Secret should have original 'app' label after restore")
-	}
-	if restoredCM.Data["ca"] != "orig-bundle" {
-		t.Errorf("phase 4: ConfigMap data = %q, want %q", restoredCM.Data["ca"], "orig-bundle")
-	}
-	if restoredCM.Labels[testOwnerLabel] != "" {
-		t.Error("phase 4: ConfigMap should not have test-owner label after restore")
-	}
-
-	// --- Phase 5: Second snapshot should succeed on restored objects ---
-	get5 := func(name string) (interface{}, error) {
-		switch name {
-		case "ptp-event-publisher-client-tls":
-			return restoredS, nil
-		case "ptp-event-publisher-client-ca":
-			return restoredCM, nil
-		}
-		return nil, fmt.Errorf("unknown")
-	}
-	s5, cm5, err := SnapshotPublisherInputs(get5)
-	if err != nil {
-		t.Fatalf("phase 5: second snapshot should succeed: %v", err)
-	}
-	if s5 == nil || cm5 == nil {
-		t.Fatal("phase 5: second snapshot should capture both resources")
+	if s4 != nil || cm4 != nil {
+		t.Fatal("phase 4: second snapshot should return nil (inputs absent)")
 	}
 }
 
@@ -1109,55 +1103,8 @@ func TestProdCleanupActionsWithFakeClientset(t *testing.T) {
 // TestReplacedInputDetection verifies that cleanup detects when a publisher
 // input was replaced by another component (UID mismatch) and returns an
 // error without overwriting the replacement.
-func TestReplacedInputDetection(t *testing.T) {
-	t.Run("Secret replaced before cleanup: UID mismatch error", func(t *testing.T) {
-		activeFixture = &securedFixtureState{}
-		origUID := types.UID("orig-uid")
-		replacedUID := types.UID("replaced-uid")
-		// Simulate: fixture wrote a Secret with origUID, but by cleanup
-		// time a different Secret (replacedUID) exists.
-		origSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: "ptp-event-publisher-client-tls",
-				UID:  origUID,
-			},
-			Data: map[string][]byte{"tls.crt": []byte("orig")},
-		}
-		replacedSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:            "ptp-event-publisher-client-tls",
-				Namespace:       "openshift-ptp",
-				UID:             replacedUID,
-				ResourceVersion: "99",
-			},
-			Data: map[string][]byte{"tls.crt": []byte("replacement")},
-		}
-		cs := fake.NewSimpleClientset(replacedSecret)
-
-		// Set the fixture state: mutated, not created, lastWriteUID = origUID.
-		activeFixture.pubSecret = pubInputState{mutated: true, created: false, lastWriteUID: origUID, lastWriteRV: "1"}
-		activeFixture.pubCACM = pubInputState{} // not mutated
-
-		errs := restoreOrDeletePublisherInputWithClient(cs, context.TODO(), origSecret, nil)
-		if len(errs) == 0 {
-			t.Fatal("expected error for replaced Secret (UID mismatch)")
-		}
-		found := false
-		for _, e := range errs {
-			if strings.Contains(e.Error(), "replaced") {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("error should mention 'replaced': %v", errs)
-		}
-		// Verify the replacement was NOT overwritten.
-		s, _ := cs.CoreV1().Secrets("openshift-ptp").Get(context.TODO(), "ptp-event-publisher-client-tls", metav1.GetOptions{})
-		if s != nil && string(s.Data["tls.crt"]) != "replacement" {
-			t.Error("replaced Secret should not be overwritten")
-		}
-	})
-}
+// TestReplacedInputDetection was removed: the foreign-input restore
+// branch it tested is unreachable after R2.
 
 // TestAppearedBeforeProvisioningDetection calls the real production guard
 // (CheckSecretNotAppearedBeforeProvision / CheckConfigMapNotAppearedBeforeProvision)
@@ -1395,45 +1342,8 @@ func TestInputModifiedAfterFixtureWrite(t *testing.T) {
 		}
 	})
 
-	t.Run("Secret updated by fixture, RV changed: no restore, error returned", func(t *testing.T) {
-		secret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: "ptp-event-publisher-client-tls", Namespace: "openshift-ptp",
-				UID: "secret-uid", ResourceVersion: "99",
-			},
-			Data: map[string][]byte{"tls.crt": []byte("modified")},
-		}
-		origSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: "ptp-event-publisher-client-tls", UID: "secret-uid",
-			},
-			Data: map[string][]byte{"tls.crt": []byte("original")},
-		}
-		cs := fake.NewSimpleClientset(secret)
-		activeFixture = &securedFixtureState{
-			pubSecret: pubInputState{mutated: true, created: false,
-				lastWriteUID: "secret-uid", lastWriteRV: "1"},
-		}
-		errs := restoreOrDeletePublisherInputWithClient(cs, context.TODO(), origSecret, nil)
-		if len(errs) == 0 {
-			t.Fatal("expected error for RV mismatch on restore")
-		}
-		found := false
-		for _, e := range errs {
-			if strings.Contains(e.Error(), "modified since fixture write") {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("error should mention 'modified since fixture write': %v", errs)
-		}
-		// Data should NOT be overwritten.
-		s, _ := cs.CoreV1().Secrets("openshift-ptp").Get(context.TODO(),
-			"ptp-event-publisher-client-tls", metav1.GetOptions{})
-		if s != nil && string(s.Data["tls.crt"]) != "modified" {
-			t.Error("secret data should NOT be overwritten on RV mismatch")
-		}
-	})
+	// "Secret updated by fixture, RV changed" subtest removed:
+	// restore branch unreachable after R2.
 
 	t.Run("ConfigMap created by fixture, RV changed: no delete, error returned", func(t *testing.T) {
 		cm := &corev1.ConfigMap{
@@ -1462,39 +1372,8 @@ func TestInputModifiedAfterFixtureWrite(t *testing.T) {
 		}
 	})
 
-	t.Run("ConfigMap updated by fixture, RV changed: no restore, error returned", func(t *testing.T) {
-		cm := &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: "ptp-event-publisher-client-ca", Namespace: "openshift-ptp",
-				UID: "cm-uid", ResourceVersion: "99",
-			},
-			Data: map[string]string{"client-ca.crt": "modified"},
-		}
-		origCM := &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: "ptp-event-publisher-client-ca", UID: "cm-uid",
-			},
-			Data: map[string]string{"client-ca.crt": "original"},
-		}
-		cs := fake.NewSimpleClientset(cm)
-		activeFixture = &securedFixtureState{
-			pubCACM: pubInputState{mutated: true, created: false,
-				lastWriteUID: "cm-uid", lastWriteRV: "1"},
-		}
-		errs := restoreOrDeletePublisherInputWithClient(cs, context.TODO(), nil, origCM)
-		if len(errs) == 0 {
-			t.Fatal("expected error for ConfigMap RV mismatch on restore")
-		}
-		found := false
-		for _, e := range errs {
-			if strings.Contains(e.Error(), "modified since fixture write") {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("error should mention 'modified since fixture write': %v", errs)
-		}
-	})
+	// "ConfigMap updated by fixture, RV changed" subtest removed:
+	// restore branch unreachable after R2.
 }
 
 // TestRollbackRetryWithFakeClientset verifies that a transient restore
@@ -1623,6 +1502,9 @@ func TestCleanupSeesProvisioningMutations(t *testing.T) {
 // TestCleanupRetryPendingInput verifies that when a ConfigMap restore
 // succeeds but a Secret restore fails transiently, the second cleanup
 // call retries only the Secret.
+// TestCleanupRetryPendingInput verifies the delete retry path: first
+// attempt to delete the Secret fails (transient error), ConfigMap
+// deletes successfully. Second attempt retries only the Secret.
 func TestCleanupRetryPendingInput(t *testing.T) {
 	origFixture := activeFixture
 	defer func() { activeFixture = origFixture }()
@@ -1631,66 +1513,52 @@ func TestCleanupRetryPendingInput(t *testing.T) {
 	secretName := "ptp-event-publisher-client-tls"
 	cmName := "ptp-event-publisher-client-ca"
 
-	origSecret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: ns,
-			UID: "orig-s-uid", ResourceVersion: "10"},
-		Data: map[string][]byte{"tls.crt": []byte("orig")},
-	}
-	origCM := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: cmName, Namespace: ns,
-			UID: "orig-cm-uid", ResourceVersion: "20"},
-		Data: map[string]string{"ca": "orig"},
-	}
-
-	// Current objects in the fake: same UID+RV as fixture's last write.
+	// Fixture-created objects in the fake with matching UID+RV.
 	curSecret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: ns,
-			UID: "fix-s-uid", ResourceVersion: "11"},
-		Data: map[string][]byte{"tls.crt": []byte("test")},
+			UID: "fix-s-uid", ResourceVersion: "1"},
 	}
 	curCM := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: cmName, Namespace: ns,
-			UID: "fix-cm-uid", ResourceVersion: "21"},
-		Data: map[string]string{"ca": "test"},
+			UID: "fix-cm-uid", ResourceVersion: "1"},
 	}
-
 	cs := fake.NewSimpleClientset(curSecret, curCM)
 
-	// Set up fixture state: both mutated, not created (updated).
+	// Both are fixture-created.
 	activeFixture = &securedFixtureState{
-		pubSecret: pubInputState{mutated: true, created: false,
-			lastWriteUID: "fix-s-uid", lastWriteRV: "11"},
-		pubCACM: pubInputState{mutated: true, created: false,
-			lastWriteUID: "fix-cm-uid", lastWriteRV: "21"},
+		pubSecret: pubInputState{mutated: true, created: true,
+			lastWriteUID: "fix-s-uid", lastWriteRV: "1"},
+		pubCACM: pubInputState{mutated: true, created: true,
+			lastWriteUID: "fix-cm-uid", lastWriteRV: "1"},
 	}
 
-	// First call: ConfigMap restore succeeds, Secret restore fails.
+	// First call: ConfigMap delete succeeds, Secret delete fails transiently.
 	callCount := 0
-	cs.PrependReactor("update", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+	cs.PrependReactor("delete", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		callCount++
 		if callCount == 1 {
 			return true, nil, fmt.Errorf("transient error")
 		}
-		return false, nil, nil // let default handle it
+		return false, nil, nil
 	})
 
-	errs := restoreOrDeletePublisherInputWithClient(cs, context.TODO(), origSecret, origCM)
+	errs := restoreOrDeletePublisherInputWithClient(cs, context.TODO(), nil, nil)
 	if len(errs) == 0 {
-		t.Fatal("expected error from first restore (Secret transient failure)")
+		t.Fatal("expected error from first delete (Secret transient failure)")
 	}
-	// ConfigMap should be restored (mutated cleared).
+	// ConfigMap should be deleted (mutated cleared).
 	if activeFixture.pubCACM.mutated {
-		t.Error("ConfigMap mutation flag should be cleared after successful restore")
+		t.Error("ConfigMap mutation flag should be cleared after successful delete")
 	}
 	// Secret should still be pending.
 	if !activeFixture.pubSecret.mutated {
-		t.Error("Secret mutation flag should still be set after failed restore")
+		t.Error("Secret mutation flag should still be set after failed delete")
 	}
 
-	// Second call: retries only the Secret (ConfigMap already restored).
-	errs = restoreOrDeletePublisherInputWithClient(cs, context.TODO(), origSecret, origCM)
+	// Second call: retries only the Secret (ConfigMap already done).
+	errs = restoreOrDeletePublisherInputWithClient(cs, context.TODO(), nil, nil)
 	if len(errs) > 0 {
-		t.Fatalf("second restore should succeed: %v", errs)
+		t.Fatalf("second delete should succeed: %v", errs)
 	}
 	if activeFixture.pubSecret.mutated {
 		t.Error("Secret mutation flag should be cleared after successful retry")
@@ -1871,74 +1739,9 @@ func TestPlaintextNsUIDPerAttempt(t *testing.T) {
 // TestUpdatedInputDeletedExternally verifies that cleanup returns an
 // error (not a recreate) when a publisher input that the fixture
 // UPDATED (pre-existing) is now NotFound on cleanup.
-func TestUpdatedInputDeletedExternally(t *testing.T) {
-	ns := "openshift-ptp"
-	// Empty fake clientset — the objects are "gone" (NotFound).
-	cs := fake.NewSimpleClientset()
-
-	origFixture := activeFixture
-	defer func() { activeFixture = origFixture }()
-
-	t.Run("Secret updated by fixture, deleted externally: error, no create", func(t *testing.T) {
-		activeFixture = &securedFixtureState{
-			pubSecret: pubInputState{mutated: true, created: false,
-				lastWriteUID: "sec-uid", lastWriteRV: "1"},
-		}
-		origSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "ptp-event-publisher-client-tls", Namespace: ns},
-			Data:       map[string][]byte{"tls.crt": []byte("orig")},
-		}
-		errs := restoreOrDeletePublisherInputWithClient(cs, context.TODO(), origSecret, nil)
-		if len(errs) == 0 {
-			t.Fatal("expected error for externally deleted Secret")
-		}
-		found := false
-		for _, e := range errs {
-			if strings.Contains(e.Error(), "deleted externally") {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("error should mention 'deleted externally': %v", errs)
-		}
-		// Verify no Create action was issued.
-		for _, action := range cs.Actions() {
-			if action.GetVerb() == "create" && action.GetResource().Resource == "secrets" {
-				t.Error("should NOT recreate an externally deleted Secret")
-			}
-		}
-	})
-
-	t.Run("ConfigMap updated by fixture, deleted externally: error, no create", func(t *testing.T) {
-		cs2 := fake.NewSimpleClientset()
-		activeFixture = &securedFixtureState{
-			pubCACM: pubInputState{mutated: true, created: false,
-				lastWriteUID: "cm-uid", lastWriteRV: "1"},
-		}
-		origCM := &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: "ptp-event-publisher-client-ca", Namespace: ns},
-			Data:       map[string]string{"ca": "orig"},
-		}
-		errs := restoreOrDeletePublisherInputWithClient(cs2, context.TODO(), nil, origCM)
-		if len(errs) == 0 {
-			t.Fatal("expected error for externally deleted ConfigMap")
-		}
-		found := false
-		for _, e := range errs {
-			if strings.Contains(e.Error(), "deleted externally") {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("error should mention 'deleted externally': %v", errs)
-		}
-		for _, action := range cs2.Actions() {
-			if action.GetVerb() == "create" && action.GetResource().Resource == "configmaps" {
-				t.Error("should NOT recreate an externally deleted ConfigMap")
-			}
-		}
-	})
-}
+// TestUpdatedInputDeletedExternally was removed: the foreign-input
+// restore branch it tested is unreachable after R2 (provisioning
+// refuses non-test-owned resources).
 
 // TestCleanupRetryUsesFixtureNamespace verifies that the cleanup callback
 // retries using the fixture's namespace (cloud-events) even after the
@@ -2111,6 +1914,80 @@ func TestProbePodsTerminatePromptly(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "uid-1") {
 			t.Errorf("error should contain UID: %v", err)
+		}
+	})
+}
+
+// TestPublisherOwnershipGuard tests the R2 ownership check through the
+// production CheckPublisherSecretOwnership/CheckPublisherConfigMapOwnership
+// helpers using fake clientsets.
+func TestPublisherOwnershipGuard(t *testing.T) {
+	ns := "openshift-ptp"
+
+	t.Run("pre-existing Secret without test-owner label: setup fails", func(t *testing.T) {
+		foreignSecret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "ptp-event-publisher-client-tls", Namespace: ns,
+				Labels: map[string]string{"app": "foreign"},
+			},
+		}
+		cs := fake.NewSimpleClientset(foreignSecret)
+		err := CheckPublisherSecretOwnership(cs, "ptp-event-publisher-client-tls", ns)
+		if err == nil {
+			t.Fatal("expected error for non-test-owned Secret")
+		}
+		if !strings.Contains(err.Error(), "not test-owned") {
+			t.Errorf("error should mention 'not test-owned': %v", err)
+		}
+		// Verify no update or delete touched the Secret.
+		for _, action := range cs.Actions() {
+			if action.GetVerb() == "update" || action.GetVerb() == "delete" {
+				t.Errorf("should not modify foreign Secret: %v", action)
+			}
+		}
+	})
+
+	t.Run("pre-existing ConfigMap without test-owner label: setup fails", func(t *testing.T) {
+		foreignCM := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "ptp-event-publisher-client-ca", Namespace: ns,
+				Labels: map[string]string{"app": "foreign"},
+			},
+		}
+		cs := fake.NewSimpleClientset(foreignCM)
+		err := CheckPublisherConfigMapOwnership(cs, "ptp-event-publisher-client-ca", ns)
+		if err == nil {
+			t.Fatal("expected error for non-test-owned ConfigMap")
+		}
+		if !strings.Contains(err.Error(), "not test-owned") {
+			t.Errorf("error should mention 'not test-owned': %v", err)
+		}
+		for _, action := range cs.Actions() {
+			if action.GetVerb() == "update" || action.GetVerb() == "delete" {
+				t.Errorf("should not modify foreign ConfigMap: %v", action)
+			}
+		}
+	})
+
+	t.Run("absent Secret: no error (fixture will create)", func(t *testing.T) {
+		cs := fake.NewSimpleClientset()
+		err := CheckPublisherSecretOwnership(cs, "ptp-event-publisher-client-tls", ns)
+		if err != nil {
+			t.Errorf("absent Secret should not error: %v", err)
+		}
+	})
+
+	t.Run("test-owned leftover Secret: no error (fixture will update)", func(t *testing.T) {
+		ownedSecret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "ptp-event-publisher-client-tls", Namespace: ns,
+				Labels: map[string]string{testOwnerLabel: testOwnerValue},
+			},
+		}
+		cs := fake.NewSimpleClientset(ownedSecret)
+		err := CheckPublisherSecretOwnership(cs, "ptp-event-publisher-client-tls", ns)
+		if err != nil {
+			t.Errorf("test-owned Secret should not error: %v", err)
 		}
 	})
 }

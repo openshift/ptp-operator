@@ -1793,6 +1793,55 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 						Equal(0),                       // TLS handshake failure (no client cert)
 					), "secured publisher should reject requests without credentials")
 				})
+
+				It("Should reject requests with valid client cert but no bearer token", func() {
+					publisherPod := fullConfig.DiscoveredClockUnderTestPod
+					Expect(publisherPod).NotTo(BeNil())
+					nodeName := publisherPod.Spec.NodeName
+					Expect(nodeName).NotTo(BeEmpty())
+
+					By("Curling with client cert only (no bearer token)")
+					statusCode, err := event.PublisherRejectsCertOnly(publisherPod, nodeName)
+					Expect(err).NotTo(HaveOccurred(), "could not exec cert-only request")
+					By(fmt.Sprintf("Publisher returned HTTP %d for cert-only request", statusCode))
+					Expect(statusCode).To(SatisfyAny(
+						Equal(http.StatusUnauthorized),
+						Equal(http.StatusForbidden),
+					), "publisher should reject requests with client cert but no bearer token")
+				})
+
+				It("Should reject requests with bearer token but no client cert", func() {
+					publisherPod := fullConfig.DiscoveredClockUnderTestPod
+					Expect(publisherPod).NotTo(BeNil())
+					nodeName := publisherPod.Spec.NodeName
+					Expect(nodeName).NotTo(BeEmpty())
+
+					By("Curling with bearer token only (no client cert)")
+					statusCode, err := event.PublisherRejectsTokenOnly(publisherPod, nodeName)
+					Expect(err).NotTo(HaveOccurred(), "could not exec token-only request")
+					By(fmt.Sprintf("Publisher returned HTTP %d for token-only request", statusCode))
+					// Without a client cert, mTLS rejects at TLS level (code 0)
+					// or the publisher returns 401/403.
+					Expect(statusCode).To(SatisfyAny(
+						Equal(http.StatusUnauthorized),
+						Equal(http.StatusForbidden),
+						Equal(0), // TLS handshake failure
+					), "publisher should reject requests with bearer token but no client cert")
+				})
+
+				It("Should accept requests with both valid client cert and bearer token", func() {
+					publisherPod := fullConfig.DiscoveredClockUnderTestPod
+					Expect(publisherPod).NotTo(BeNil())
+					nodeName := publisherPod.Spec.NodeName
+					Expect(nodeName).NotTo(BeEmpty())
+
+					By("Curling with both client cert and bearer token")
+					statusCode, err := event.PublisherAcceptsBothCredentials(publisherPod, nodeName)
+					Expect(err).NotTo(HaveOccurred(), "could not exec fully-authenticated request")
+					By(fmt.Sprintf("Publisher returned HTTP %d for fully-authenticated request", statusCode))
+					Expect(statusCode).To(Equal(http.StatusOK),
+						"publisher should accept requests with both credentials")
+				})
 			})
 
 			// reaching ten failed deliveries must remove the subscription

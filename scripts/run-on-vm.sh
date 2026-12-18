@@ -1,6 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 
+# Migration guard: SECURED was renamed to ENABLE_EVENT_AUTH.
+if [[ -n "${SECURED:-}" ]]; then
+  echo "ERROR: SECURED is no longer supported. Use ENABLE_EVENT_AUTH=true instead." >&2
+  exit 1
+fi
+
 export DKMS_MODE="${DKMS_MODE:-false}"
 # Stream child command output live (default: quiet, dump log only on failure).
 # Override with --verbose or RUN_ON_VM_VERBOSE=true|1|yes.
