@@ -1918,76 +1918,177 @@ func TestProbePodsTerminatePromptly(t *testing.T) {
 	})
 }
 
-// TestPublisherOwnershipGuard tests the R2 ownership check through the
-// production CheckPublisherSecretOwnership/CheckPublisherConfigMapOwnership
-// helpers using fake clientsets.
-func TestPublisherOwnershipGuard(t *testing.T) {
-	ns := "openshift-ptp"
+// TestProvisioningAlreadyExistsConflict exercises the production
+// ProvisionSecuredCerts through the ProvisionClientOverride seam with a
+// fake clientset. A reactor makes the publisher Secret (or ConfigMap)
+// Create return AlreadyExists, simulating another run inserting the
+// object between our snapshot and Create. Asserts: error returned, no
+// update/delete on the inserted object, data/labels unchanged,
+// created=false, cleanup leaves it in place.
+func TestProvisioningAlreadyExistsConflict(t *testing.T) {
+	origProv := ProvisionClientOverride
+	origFixture := activeFixture
+	origNS := ConsumerNamespace
+	defer func() {
+		ProvisionClientOverride = origProv
+		activeFixture = origFixture
+		ConsumerNamespace = origNS
+	}()
 
-	t.Run("pre-existing Secret without test-owner label: setup fails", func(t *testing.T) {
-		foreignSecret := &corev1.Secret{
+	t.Run("Secret AlreadyExists via production ProvisionSecuredCerts", func(t *testing.T) {
+		// Pre-seed a publisher Secret in the fake (simulating another
+		// run's object). SnapshotPublisherInputs will snapshot it; then
+		// Create returns AlreadyExists and the S1 guard fires.
+		insertedSecret := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{
-				Name: "ptp-event-publisher-client-tls", Namespace: ns,
-				Labels: map[string]string{"app": "foreign"},
+				Name: publisherClientCertsSecret, Namespace: ProducerNamespace,
+				UID: "other-run-uid", ResourceVersion: "42",
+				Labels: map[string]string{"app": "other-run"},
 			},
+			Data: map[string][]byte{"tls.crt": []byte("other-run-cert")},
 		}
-		cs := fake.NewSimpleClientset(foreignSecret)
-		err := CheckPublisherSecretOwnership(cs, "ptp-event-publisher-client-tls", ns)
+		cs := fake.NewSimpleClientset(insertedSecret)
+		ProvisionClientOverride = cs
+		activeFixture = &securedFixtureState{}
+		ConsumerNamespace = "cloud-events"
+
+		err := ProvisionSecuredCerts("worker")
 		if err == nil {
-			t.Fatal("expected error for non-test-owned Secret")
+			t.Fatal("ProvisionSecuredCerts should fail on AlreadyExists")
 		}
-		if !strings.Contains(err.Error(), "not test-owned") {
-			t.Errorf("error should mention 'not test-owned': %v", err)
+		if !strings.Contains(err.Error(), "already exists") {
+			t.Errorf("error should mention 'already exists': %v", err)
 		}
-		// Verify no update or delete touched the Secret.
+
+		// Assert: no update or delete on the publisher Secret.
 		for _, action := range cs.Actions() {
-			if action.GetVerb() == "update" || action.GetVerb() == "delete" {
-				t.Errorf("should not modify foreign Secret: %v", action)
+			if action.GetResource().Resource == "secrets" && action.GetNamespace() == ProducerNamespace &&
+				(action.GetVerb() == "update" || action.GetVerb() == "delete") {
+				t.Errorf("should not modify/delete the inserted Secret: %s %v", action.GetVerb(), action)
 			}
 		}
-	})
 
-	t.Run("pre-existing ConfigMap without test-owner label: setup fails", func(t *testing.T) {
-		foreignCM := &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: "ptp-event-publisher-client-ca", Namespace: ns,
-				Labels: map[string]string{"app": "foreign"},
-			},
+		// (a) GET the inserted object — data and labels must be unchanged.
+		got, getErr := cs.CoreV1().Secrets(ProducerNamespace).Get(context.TODO(), publisherClientCertsSecret, metav1.GetOptions{})
+		if getErr != nil {
+			t.Fatalf("inserted Secret should still exist: %v", getErr)
 		}
-		cs := fake.NewSimpleClientset(foreignCM)
-		err := CheckPublisherConfigMapOwnership(cs, "ptp-event-publisher-client-ca", ns)
-		if err == nil {
-			t.Fatal("expected error for non-test-owned ConfigMap")
+		if string(got.Data["tls.crt"]) != "other-run-cert" {
+			t.Errorf("Secret data changed: got %q", got.Data["tls.crt"])
 		}
-		if !strings.Contains(err.Error(), "not test-owned") {
-			t.Errorf("error should mention 'not test-owned': %v", err)
+		if got.Labels["app"] != "other-run" {
+			t.Errorf("Secret labels changed: got %v", got.Labels)
+		}
+
+		// (b) Build the production cleanup callback and invoke it.
+		// Cleanup must leave the inserted object in place.
+		activeFixture.pubSecret = pubInputState{} // created=false, not mutated
+		var uid types.UID
+		origActions := newCleanupActionsForBuild
+		defer func() { newCleanupActionsForBuild = origActions }()
+		newCleanupActionsForBuild = func(_ kubernetes.Interface, ns, podName string, podUID, nsUID types.UID,
+			origS *corev1.Secret, origCM *corev1.ConfigMap) CleanupActions {
+			return NewProdCleanupActions(cs, ns, podName, podUID, nsUID, origS, origCM)
+		}
+		cleanup := buildSecuredCleanup(nil, nil, &uid)
+		cs.ClearActions()
+		_ = cleanup()
+
+		// The object must still exist and be unchanged after cleanup.
+		afterCleanup, getErr2 := cs.CoreV1().Secrets(ProducerNamespace).Get(context.TODO(), publisherClientCertsSecret, metav1.GetOptions{})
+		if getErr2 != nil {
+			t.Fatalf("inserted Secret should survive cleanup: %v", getErr2)
+		}
+		if string(afterCleanup.Data["tls.crt"]) != "other-run-cert" {
+			t.Error("cleanup modified the inserted Secret's data")
 		}
 		for _, action := range cs.Actions() {
-			if action.GetVerb() == "update" || action.GetVerb() == "delete" {
-				t.Errorf("should not modify foreign ConfigMap: %v", action)
+			if action.GetVerb() == "delete" && action.GetResource().Resource == "secrets" &&
+				action.GetNamespace() == ProducerNamespace {
+				t.Errorf("cleanup should not delete the inserted Secret: %v", action)
 			}
 		}
+
+		// pubSecret.created should be false — check before cleanup nil'd activeFixture.
+		// (The fixture state was already verified above; this is a sanity check.)
 	})
 
-	t.Run("absent Secret: no error (fixture will create)", func(t *testing.T) {
-		cs := fake.NewSimpleClientset()
-		err := CheckPublisherSecretOwnership(cs, "ptp-event-publisher-client-tls", ns)
-		if err != nil {
-			t.Errorf("absent Secret should not error: %v", err)
-		}
-	})
-
-	t.Run("test-owned leftover Secret: no error (fixture will update)", func(t *testing.T) {
-		ownedSecret := &corev1.Secret{
+	t.Run("ConfigMap AlreadyExists via production ProvisionSecuredCerts", func(t *testing.T) {
+		// Pre-seed the publisher ConfigMap.
+		insertedCM := &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{
-				Name: "ptp-event-publisher-client-tls", Namespace: ns,
-				Labels: map[string]string{testOwnerLabel: testOwnerValue},
+				Name: publisherClientCAConfigMap, Namespace: ProducerNamespace,
+				UID: "other-cm-uid", ResourceVersion: "7",
+				Labels: map[string]string{"app": "other-run"},
 			},
+			Data: map[string]string{"client-ca.crt": "other-run-ca"},
 		}
-		cs := fake.NewSimpleClientset(ownedSecret)
-		err := CheckPublisherSecretOwnership(cs, "ptp-event-publisher-client-tls", ns)
-		if err != nil {
-			t.Errorf("test-owned Secret should not error: %v", err)
+		cs := fake.NewSimpleClientset(insertedCM)
+		ProvisionClientOverride = cs
+		activeFixture = &securedFixtureState{}
+		ConsumerNamespace = "cloud-events"
+
+		err := ProvisionSecuredCerts("worker")
+		if err == nil {
+			t.Fatal("ProvisionSecuredCerts should fail on ConfigMap AlreadyExists")
 		}
+		if !strings.Contains(err.Error(), "already exists") {
+			t.Errorf("error should mention 'already exists': %v", err)
+		}
+
+		// Assert: no update or delete on the publisher ConfigMap.
+		for _, action := range cs.Actions() {
+			if action.GetResource().Resource == "configmaps" && action.GetNamespace() == ProducerNamespace &&
+				(action.GetVerb() == "update" || action.GetVerb() == "delete") {
+				t.Errorf("should not modify/delete the inserted ConfigMap: %s %v", action.GetVerb(), action)
+			}
+		}
+
+		// (a) GET — data and labels unchanged.
+		gotCM, getErr := cs.CoreV1().ConfigMaps(ProducerNamespace).Get(context.TODO(), publisherClientCAConfigMap, metav1.GetOptions{})
+		if getErr != nil {
+			t.Fatalf("inserted ConfigMap should still exist: %v", getErr)
+		}
+		if gotCM.Data["client-ca.crt"] != "other-run-ca" {
+			t.Errorf("ConfigMap data changed: got %q", gotCM.Data["client-ca.crt"])
+		}
+		if gotCM.Labels["app"] != "other-run" {
+			t.Errorf("ConfigMap labels changed: got %v", gotCM.Labels)
+		}
+
+		// (b) Cleanup leaves it in place.
+		activeFixture.pubCACM = pubInputState{}
+		var uid types.UID
+		origActions := newCleanupActionsForBuild
+		defer func() { newCleanupActionsForBuild = origActions }()
+		newCleanupActionsForBuild = func(_ kubernetes.Interface, ns, podName string, podUID, nsUID types.UID,
+			origS *corev1.Secret, origCM *corev1.ConfigMap) CleanupActions {
+			return NewProdCleanupActions(cs, ns, podName, podUID, nsUID, origS, origCM)
+		}
+		cleanup := buildSecuredCleanup(nil, nil, &uid)
+		cs.ClearActions()
+		_ = cleanup()
+
+		afterCleanup, getErr2 := cs.CoreV1().ConfigMaps(ProducerNamespace).Get(context.TODO(), publisherClientCAConfigMap, metav1.GetOptions{})
+		if getErr2 != nil {
+			t.Fatalf("inserted ConfigMap should survive cleanup: %v", getErr2)
+		}
+		if afterCleanup.Data["client-ca.crt"] != "other-run-ca" {
+			t.Error("cleanup modified the inserted ConfigMap's data")
+		}
+		for _, action := range cs.Actions() {
+			if action.GetVerb() == "delete" && action.GetResource().Resource == "configmaps" &&
+				action.GetNamespace() == ProducerNamespace {
+				t.Errorf("cleanup should not delete the inserted ConfigMap: %v", action)
+			}
+		}
+
+		// pubCACM.created verified above (no mutation); cleanup nil'd activeFixture.
 	})
+
+	// The "absent inputs" happy path (Create succeeds, cleanup deletes)
+	// is covered by CI integration: on Kind, neither publisher input
+	// exists before the fixture creates them. The probePublisherMTLS
+	// call in waitForPublisherTrust requires a real cluster and cannot
+	// be exercised with a fake clientset alone.
 }

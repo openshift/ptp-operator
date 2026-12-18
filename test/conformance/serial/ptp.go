@@ -1767,41 +1767,105 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 			// ENABLE_EVENT_AUTH=true (CreateConsumerApp deploys with TLS
 			// automatically). This context adds an explicit
 			// unauthenticated-rejection check.
-			Context("Secured event API verification", func() {
-				BeforeEach(func() {
+			// Secured event API verification: exercises mTLS + bearer-token
+			// credentials independently. Uses a probe pod with the
+			// consumer's client cert/key (not the publisher's callback
+			// keypair, which is absent on Kind).
+			Context("Secured event API verification", Ordered, func() {
+				var credProbePod *v1core.Pod
+				var nodeName string
+
+				BeforeAll(func() {
 					if !event.Secured() {
 						Skip("ENABLE_EVENT_AUTH is not set; secured event tests require ENABLE_EVENT_AUTH=true")
 					}
 					if ptphelper.PtpEventEnabled() != 2 {
 						Skip("Secured event tests require Event API v2")
 					}
+					publisherPod := fullConfig.DiscoveredClockUnderTestPod
+					Expect(publisherPod).NotTo(BeNil(), "clock-under-test pod not found")
+					nodeName = publisherPod.Spec.NodeName
+					Expect(nodeName).NotTo(BeEmpty())
+
+					// 1. Set up its own secured fixture (provisions consumer
+					// client cert/key, CA, SA token and gets the publisher to
+					// trust them). Assumes nothing from earlier specs.
+					By("Deploying the secured consumer fixture for credential verification")
+					consumerCleanup, deployErr := event.DeployConsumer(nodeName)
+					DeferCleanup(consumerCleanup)
+					Expect(deployErr).NotTo(HaveOccurred(), "secured consumer deploy failed")
+					Expect(event.WaitForConsumerReady(nodeName)).To(Succeed(), "consumer not ready")
+
+					// 2. Create a credential-probe pod with the consumer's
+					// client identity. Record its UID for cleanup.
+					By("Creating a credential probe pod with the consumer's client identity")
+					probeImage, imgErr := event.GetCloudEventProxyImageFromPod()
+					Expect(imgErr).NotTo(HaveOccurred(), "could not get probe image")
+					pod := event.BuildTrustProbePod(event.ConsumerNamespace, probeImage)
+					pod.Name = "credential-probe"
+					var createErr error
+					credProbePod, createErr = client.Client.CoreV1().Pods(event.ConsumerNamespace).Create(
+						context.Background(), pod, metav1.CreateOptions{})
+					Expect(createErr).NotTo(HaveOccurred(), "could not create credential probe pod")
+					probeUID := credProbePod.UID
+					DeferCleanup(func() {
+						delOpts := event.ProbeDeleteOptions(probeUID)
+						_ = client.Client.CoreV1().Pods(event.ConsumerNamespace).Delete(
+							context.Background(), "credential-probe", delOpts)
+						_ = event.WaitForPodGoneByUIDExported(event.ConsumerNamespace, "credential-probe", probeUID, event.ProbeTerminationTimeout)
+					})
+					Expect(pods.WaitForCondition(client.Client, credProbePod, v1core.ContainersReady,
+						v1core.ConditionTrue, 2*time.Minute)).To(Succeed(), "credential probe pod not ready")
+
+					// 3. Wait for the authenticated readiness probe to return
+					// HTTP 200 before any credential test case runs.
+					By("Waiting for authenticated subscriptions endpoint to return HTTP 200")
+					subsURL := fmt.Sprintf("https://ptp-event-publisher-service-%s.%s.svc.cluster.local:9043/api/ocloudNotifications/v2/subscriptions",
+						nodeName, pkg.PtpLinuxDaemonNamespace)
+					curlCmd := []string{"sh", "-c",
+						"curl -sS --max-time 10" +
+							" --cert /certs/client/tls.crt" +
+							" --key /certs/client/tls.key" +
+							" --cacert /certs/ca/ca-bundle.crt" +
+							" -H \"Authorization: Bearer $(cat /var/run/event-api-token/token)\"" +
+							" -o /dev/null -w '%{http_code}'" +
+							" " + subsURL}
+					deadline := time.Now().Add(2 * time.Minute)
+					var lastStatus int
+					for time.Now().Before(deadline) {
+						buf, _, execErr := pods.ExecCommand(client.Client, false, credProbePod, event.TrustProbeContainerName, curlCmd)
+						if execErr == nil {
+							if s, parseErr := event.ParseProbeHTTPStatus(buf.String()); parseErr == nil {
+								lastStatus = s
+								if s == 200 {
+									break
+								}
+							}
+						}
+						time.Sleep(5 * time.Second)
+					}
+					Expect(lastStatus).To(Equal(200),
+						fmt.Sprintf("authenticated subscriptions endpoint did not return HTTP 200 within 2m (last: %d)", lastStatus))
 				})
 
 				It("Should reject publisher API requests without credentials", func() {
+					// No-credentials test still runs from the publisher pod
+					// (it doesn't need any client identity).
 					publisherPod := fullConfig.DiscoveredClockUnderTestPod
-					Expect(publisherPod).NotTo(BeNil(), "clock-under-test pod not found")
-					nodeName := publisherPod.Spec.NodeName
-					Expect(nodeName).NotTo(BeEmpty())
-
 					By("Curling the publisher subscriptions endpoint without client cert or bearer token")
 					statusCode, err := event.PublisherRejectsUnauthenticated(publisherPod, nodeName)
 					Expect(err).NotTo(HaveOccurred(), "could not exec unauthenticated request to publisher")
 					By(fmt.Sprintf("Publisher returned HTTP %d for unauthenticated request", statusCode))
 					Expect(statusCode).To(SatisfyAny(
-						Equal(http.StatusUnauthorized), // 401
-						Equal(http.StatusForbidden),    // 403
-						Equal(0),                       // TLS handshake failure (no client cert)
+						Equal(http.StatusUnauthorized),
+						Equal(http.StatusForbidden),
+						Equal(0), // TLS handshake failure (no client cert)
 					), "secured publisher should reject requests without credentials")
 				})
 
 				It("Should reject requests with valid client cert but no bearer token", func() {
-					publisherPod := fullConfig.DiscoveredClockUnderTestPod
-					Expect(publisherPod).NotTo(BeNil())
-					nodeName := publisherPod.Spec.NodeName
-					Expect(nodeName).NotTo(BeEmpty())
-
-					By("Curling with client cert only (no bearer token)")
-					statusCode, err := event.PublisherRejectsCertOnly(publisherPod, nodeName)
+					By("Curling with consumer client cert only (no bearer token)")
+					statusCode, err := event.PublisherRejectsCertOnly(credProbePod, event.TrustProbeContainerName, nodeName)
 					Expect(err).NotTo(HaveOccurred(), "could not exec cert-only request")
 					By(fmt.Sprintf("Publisher returned HTTP %d for cert-only request", statusCode))
 					Expect(statusCode).To(SatisfyAny(
@@ -1811,17 +1875,10 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				})
 
 				It("Should reject requests with bearer token but no client cert", func() {
-					publisherPod := fullConfig.DiscoveredClockUnderTestPod
-					Expect(publisherPod).NotTo(BeNil())
-					nodeName := publisherPod.Spec.NodeName
-					Expect(nodeName).NotTo(BeEmpty())
-
-					By("Curling with bearer token only (no client cert)")
-					statusCode, err := event.PublisherRejectsTokenOnly(publisherPod, nodeName)
+					By("Curling with consumer bearer token only (no client cert)")
+					statusCode, err := event.PublisherRejectsTokenOnly(credProbePod, event.TrustProbeContainerName, nodeName)
 					Expect(err).NotTo(HaveOccurred(), "could not exec token-only request")
 					By(fmt.Sprintf("Publisher returned HTTP %d for token-only request", statusCode))
-					// Without a client cert, mTLS rejects at TLS level (code 0)
-					// or the publisher returns 401/403.
 					Expect(statusCode).To(SatisfyAny(
 						Equal(http.StatusUnauthorized),
 						Equal(http.StatusForbidden),
@@ -1830,13 +1887,8 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				})
 
 				It("Should accept requests with both valid client cert and bearer token", func() {
-					publisherPod := fullConfig.DiscoveredClockUnderTestPod
-					Expect(publisherPod).NotTo(BeNil())
-					nodeName := publisherPod.Spec.NodeName
-					Expect(nodeName).NotTo(BeEmpty())
-
-					By("Curling with both client cert and bearer token")
-					statusCode, err := event.PublisherAcceptsBothCredentials(publisherPod, nodeName)
+					By("Curling with both consumer client cert and bearer token")
+					statusCode, err := event.PublisherAcceptsBothCredentials(credProbePod, event.TrustProbeContainerName, nodeName)
 					Expect(err).NotTo(HaveOccurred(), "could not exec fully-authenticated request")
 					By(fmt.Sprintf("Publisher returned HTTP %d for fully-authenticated request", statusCode))
 					Expect(statusCode).To(Equal(http.StatusOK),
