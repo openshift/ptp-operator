@@ -394,14 +394,29 @@ func MutateProfile(profile *ptpv1.PtpConfig, profileName, nodeName string) *ptpv
 	return mutatedConfig
 }
 
+// transientRestoreErr reports whether another attempt to write the original
+// PtpConfig can succeed. Not-found and client errors are permanent.
+func transientRestoreErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	return !apierrors.IsNotFound(err) &&
+		!apierrors.IsInvalid(err) &&
+		!apierrors.IsBadRequest(err) &&
+		!apierrors.IsForbidden(err) &&
+		!apierrors.IsUnauthorized(err)
+}
+
 // ApplyE810PluginMutation fetches the latest PtpConfig, mutates the e810 plugin
 // holdover settings, applies the update, and restarts the daemon pod. It returns
 // a cleanup function that restores the original spec.
 //
-// When the daemon does not apply the mutation, cleanup is nil if the original
-// spec was restored. If that restore also fails, cleanup is still returned so
-// the caller can retry it; discarding it leaves the mutated PtpConfig in place
-// when KEEP_PTPCONFIG skips suite teardown.
+// Cleanup is returned whenever the mutated spec was stored, including when the
+// pod restart or the holdover-log wait fails. The function itself retries a
+// transient API error a bounded number of times. The caller samples ptp4l and
+// then invokes it; restoring before that sample restarts ptp4l too early.
+// Discarding the function leaves the mutated PtpConfig in place when
+// KEEP_PTPCONFIG skips suite teardown.
 func ApplyE810PluginMutation(
 	pod *v1core.Pod,
 	ptpConfig *ptpv1.PtpConfig,
@@ -423,13 +438,22 @@ func ApplyE810PluginMutation(
 		}
 		return nil
 	}
-	// Once the mutated spec is stored, a later failure must not drop restore.
-	// KEEP_PTPCONFIG skips suite teardown, so the caller has to retry it.
-	keepRestore := func(action string, actionErr error) (func() error, error) {
-		if restoreErr := restore(); restoreErr != nil {
-			return restore, fmt.Errorf("%s: %w; %v", action, actionErr, restoreErr)
+	// Retry conflicts and apiserver blips. The caller invokes this once, after
+	// it has sampled ptp4l, so the attempts stay here rather than in a second
+	// restore that would restart the process again.
+	restoreWithRetry := func() error {
+		const attempts = 5
+		var last error
+		for attempt := 1; attempt <= attempts; attempt++ {
+			last = restore()
+			if last == nil || !transientRestoreErr(last) {
+				return last
+			}
+			if attempt < attempts {
+				time.Sleep(2 * time.Second)
+			}
 		}
-		return nil, fmt.Errorf("%s: %w", action, actionErr)
+		return last
 	}
 
 	latest, err := client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Get(
@@ -449,19 +473,17 @@ func ApplyE810PluginMutation(
 
 	newPod, err := ReplaceTestPod(pod, 5*time.Minute)
 	if err != nil {
-		return keepRestore("restarting daemon pod", err)
+		return restoreWithRetry, fmt.Errorf("restarting daemon pod: %w", err)
 	}
 	*pod = newPod
 
-	cleanup = restore
 	if err := WaitForAppliedHoldoverSettings(&newPod, localMaxHoldoverOffset,
 		localHoldoverTimeout, maxInSpecOffset, 3*time.Minute); err != nil {
-		// The mutation and pod replacement already happened. Restore before
-		// returning. If the API is down, keep the cleanup function so the
-		// caller can retry instead of leaving the mutated spec installed.
-		return keepRestore("waiting for daemon to apply E810 holdover settings", err)
+		// The mutated spec is already stored. Hand the restore back so the
+		// caller can run it after sampling ptp4l.
+		return restoreWithRetry, fmt.Errorf("waiting for daemon to apply E810 holdover settings: %w", err)
 	}
-	return cleanup, nil
+	return restoreWithRetry, nil
 }
 
 // WaitForAppliedHoldoverSettings waits until the daemon logs that it applied

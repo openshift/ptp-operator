@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -4441,44 +4442,44 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 
 			// 0. Modify E810 plugin settings, restart pod, and register cleanup
 			originalPtpConfig := (*ptpv1.PtpConfig)(fullConfig.DiscoveredClockUnderTestPtpConfig)
+			nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
+			// Record the receiver config before the mutation. Apply can fail
+			// after the spec is stored and return before the lookup below;
+			// the cleanup wait still needs this path.
+			receiverConfig, err := ptphelper.GetConfigForProfile(originalPtpConfig.Name, "tbc-tr", nil, &nodeName)
+			Expect(err).NotTo(HaveOccurred())
 			restoreConfig, err := ptphelper.ApplyE810PluginMutation(
 				fullConfig.DiscoveredClockUnderTestPod,
 				originalPtpConfig,
 				*originalPtpConfig.Spec.Profile[0].Name,
-				fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName,
+				nodeName,
 				fullConfig.L2Config,
 				envIntDefault("PTP_TBC_LOCAL_MAX_HOLDOVER_OFFSET_NS", 500), // LocalMaxHoldoverOffSet: DPLL free-run bound
 				envIntDefault("PTP_TBC_LOCAL_HOLDOVER_TIMEOUT_S", 300),     // LocalHoldoverTimeout: safety net
 				100, // MaxInSpecOffset: DPLL in-spec/class 135 vs 165 bound
 			)
-			// Register before the error check. A failed apply may already have
-			// mutated the PtpConfig, and the returned function retries the
-			// restore when the first attempt hit an API error.
-			nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
-			var receiverConfig string
+			// Register before the error check. Apply returns this function
+			// whenever the mutated spec was stored, including when a later
+			// step fails.
 			if restoreConfig != nil {
 				DeferCleanup(func() {
 					// Lines already in the log stay in the baseline. The wait
 					// below needs one more LOCKED after the restored profile
 					// restarts ptp4l; a 15s window absorbs runner/node skew.
+					// A failed snapshot must not skip the restore: the runner
+					// keeps the PtpConfig after the suite.
 					since := time.Now().Add(-15 * time.Second)
-					var pidsBefore []int
-					lockedBefore := 0
-					if receiverConfig != "" {
-						var pidErr error
-						pidsBefore, pidErr = ptp4lPIDsOnNode(nodeName, receiverConfig)
-						Expect(pidErr).NotTo(HaveOccurred())
-						pod, podErr := ptphelper.GetPtpPodOnNode(nodeName)
-						Expect(podErr).NotTo(HaveOccurred())
-						var countErr error
-						lockedBefore, countErr = pods.CountPodLogMatchesSince(pod.Namespace, pod.Name, pkg.PtpContainerName,
-							`(?m)BC FSM: FREERUN to LOCKED`, false, since)
-						Expect(countErr).NotTo(HaveOccurred())
+					pidsBefore, lockedBefore, baselineErr := sampleTBCRestoreBaseline(nodeName, receiverConfig, since)
+					if baselineErr != nil {
+						since = time.Now()
+						pidsBefore = nil
+						lockedBefore = 0
 					}
-					Expect(restoreConfig()).NotTo(HaveOccurred())
-					if receiverConfig != "" {
+					restoreErr := restoreConfig()
+					if restoreErr == nil && receiverConfig != "" {
 						waitForRestoredTBCLock(nodeName, receiverConfig, pidsBefore, lockedBefore, since)
 					}
+					Expect(errors.Join(restoreErr, baselineErr)).NotTo(HaveOccurred())
 				})
 			}
 			Expect(err).NotTo(HaveOccurred())
@@ -5916,6 +5917,29 @@ func killTs2phcInBackground(stopChan chan struct{}, fullConfig testconfig.TestCo
 			time.Sleep(2 * time.Millisecond) // Keep hammering every 2 ms
 		}
 	}
+}
+
+// sampleTBCRestoreBaseline records the receiver ptp4l pid and how many
+// FREERUN-to-LOCKED lines are already in the log window. The error is
+// returned to the caller so a failed snapshot still restores the PtpConfig.
+func sampleTBCRestoreBaseline(nodeName, receiverConfig string, since time.Time) ([]int, int, error) {
+	if receiverConfig == "" {
+		return nil, 0, fmt.Errorf("receiver ptp4l config was not discovered on node %s", nodeName)
+	}
+	pids, err := ptp4lPIDsOnNode(nodeName, receiverConfig)
+	if err != nil {
+		return nil, 0, err
+	}
+	pod, err := ptphelper.GetPtpPodOnNode(nodeName)
+	if err != nil {
+		return nil, 0, err
+	}
+	locked, err := pods.CountPodLogMatchesSince(pod.Namespace, pod.Name, pkg.PtpContainerName,
+		`(?m)BC FSM: FREERUN to LOCKED`, false, since)
+	if err != nil {
+		return nil, 0, err
+	}
+	return pids, locked, nil
 }
 
 // waitForRestoredTBCLock waits until a PtpConfig restore has restarted the
