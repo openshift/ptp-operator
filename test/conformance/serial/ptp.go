@@ -4467,10 +4467,18 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					// call returns, and the old T-BC keeps logging LOCKED until
 					// that happens. Count clock registrations first, restore,
 					// then accept only a LOCKED status written after the new
-					// registration. A failed snapshot must not skip the restore.
+					// registration. Restore even when the count panics: the
+					// runner keeps the PtpConfig after the suite.
 					since := time.Now().Add(-30 * time.Minute)
 					configBase := strings.TrimPrefix(receiverConfig, "/var/run/")
+					restored := false
+					defer func() {
+						if !restored {
+							_ = restoreConfig()
+						}
+					}()
 					addClocksBefore, baselineErr := countTBCAddClock(nodeName, configBase, since)
+					restored = true
 					restoreErr := restoreConfig()
 					if restoreErr == nil && baselineErr == nil && configBase != "" {
 						waitForRestoredTBCLock(nodeName, configBase, addClocksBefore, since)
@@ -5987,7 +5995,9 @@ func latestTBCStatus(log, configBase string) (string, bool) {
 }
 
 func tbcDaemonLog(nodeName string, since time.Time) (string, error) {
-	pod, err := ptphelper.GetPtpPodOnNode(nodeName)
+	// Find, not Get: GetPtpPodOnNode asserts, and this runs in the holdover
+	// cleanup before the profile restore.
+	pod, err := ptphelper.FindPtpPodOnNode(nodeName)
 	if err != nil {
 		return "", err
 	}

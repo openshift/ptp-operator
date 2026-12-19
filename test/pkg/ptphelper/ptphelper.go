@@ -300,17 +300,37 @@ func IsClockUnderTestPod(aPod *v1core.Pod) (result bool, err error) {
 	return result, nil
 }
 
-func GetPtpPodOnNode(nodeName string) (v1core.Pod, error) {
-	WaitForPtpDaemonToExist()
+// errPtpPodNotOnNode is returned when daemon pods exist but none are on the node.
+// List and empty-cluster failures are different errors so callers can assert
+// on those without treating a missing node pod as a hard failure.
+var errPtpPodNotOnNode = errors.New("pod not found")
+
+// FindPtpPodOnNode returns the linuxptp-daemon pod scheduled on nodeName.
+// It does not assert: a cleanup that still has to restore a PtpConfig must
+// get an error instead of a Gomega abort.
+func FindPtpPodOnNode(nodeName string) (v1core.Pod, error) {
 	runningPod, err := client.Client.CoreV1().Pods(pkg.PtpLinuxDaemonNamespace).List(context.Background(), metav1.ListOptions{LabelSelector: "app=linuxptp-daemon"})
-	Expect(err).NotTo(HaveOccurred(), "Error to get list of pods by label: app=linuxptp-daemon")
-	Expect(len(runningPod.Items)).To(BeNumerically(">", 0), "PTP pods are  not deployed on cluster")
+	if err != nil {
+		return v1core.Pod{}, fmt.Errorf("listing pods by label app=linuxptp-daemon: %w", err)
+	}
+	if len(runningPod.Items) == 0 {
+		return v1core.Pod{}, errors.New("PTP pods are not deployed on cluster")
+	}
 	for podIndex := range runningPod.Items {
 		if runningPod.Items[podIndex].Spec.NodeName == nodeName {
 			return runningPod.Items[podIndex], nil
 		}
 	}
-	return v1core.Pod{}, errors.New("pod not found")
+	return v1core.Pod{}, errPtpPodNotOnNode
+}
+
+func GetPtpPodOnNode(nodeName string) (v1core.Pod, error) {
+	WaitForPtpDaemonToExist()
+	pod, err := FindPtpPodOnNode(nodeName)
+	if err != nil && !errors.Is(err, errPtpPodNotOnNode) {
+		Expect(err).NotTo(HaveOccurred(), "Error to get list of pods by label: app=linuxptp-daemon")
+	}
+	return pod, err
 }
 
 // This function parses ethtool command output and detect interfaces which supports ptp protocol
@@ -412,7 +432,9 @@ func transientRestoreErr(err error) bool {
 // a cleanup function that restores the original spec.
 //
 // Cleanup is returned whenever the mutated spec was stored, including when the
-// pod restart or the holdover-log wait fails. The function itself retries a
+// pod restart or the holdover-log wait fails. ReplaceTestPod reports a missing
+// replacement as an error so this return is reached; a Gomega abort there would
+// skip the caller registering the cleanup. The function itself retries a
 // transient API error a bounded number of times. The caller samples ptp4l and
 // then invokes it; restoring before that sample restarts ptp4l too early.
 // Discarding the function leaves the mutated PtpConfig in place when
@@ -685,17 +707,25 @@ func ReplaceTestPod(pod *v1core.Pod, timeout time.Duration) (v1core.Pod, error) 
 		logrus.Infof("Pod %s already gone (likely replaced by DaemonSet rolling update), waiting for new pod", pod.Name)
 	}
 
-	Eventually(func() error {
-		newPod, err = GetPtpPodOnNode(pod.Spec.NodeName)
-
-		if err == nil && newPod.Name != pod.Name && newPod.Status.Phase == "Running" {
-			return nil
+	// Poll without Gomega. Should() aborts the spec, and ApplyE810PluginMutation
+	// would never return the restore for a mutation that is already stored.
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for {
+		found, findErr := FindPtpPodOnNode(pod.Spec.NodeName)
+		if findErr == nil && found.Name != pod.Name && found.Status.Phase == v1core.PodRunning {
+			return found, nil
 		}
-
-		return errors.New("cannot replace PTP pod")
-	}, timeout, 1*time.Second).Should(BeNil())
-
-	return newPod, nil
+		if findErr != nil {
+			lastErr = findErr
+		} else {
+			lastErr = fmt.Errorf("pod %s phase %s is not a running replacement for %s", found.Name, found.Status.Phase, pod.Name)
+		}
+		if time.Now().After(deadline) {
+			return v1core.Pod{}, fmt.Errorf("timed out replacing pod %s: %w", pod.Name, lastErr)
+		}
+		time.Sleep(time.Second)
+	}
 }
 
 func RestartPTPDaemon() {
