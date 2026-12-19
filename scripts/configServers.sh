@@ -62,13 +62,13 @@ CLKID_W3_NIC3=$((0x001122fffe330a09))
   # Server 2 nic 1 (WPC T-GM anchor) <-> Server 1 nic 1 port 0 (receiver)
   ./configpair.sh 2 1 ens3f0 ens1f0 3 1 kind-netdevsim-worker2 kind-netdevsim-worker ${PCI_PREFIX}:03.0 ${PCI_PREFIX}:01.0 1 $CLKID_W2_NIC1 $CLKID_W1_NIC1
   # Server 1 nic 2 port 0 <-> Server 2 nic 1 port 1 (T-GM sibling)
-  ./configpair.sh 3 4 ens2f0 ens3f1 2 3 kind-netdevsim-worker kind-netdevsim-worker2 ${PCI_PREFIX}:02.0 ${PCI_PREFIX}:03.1 $CLKID_W1_NIC2 $CLKID_W2_NIC1
+  ./configpair.sh 3 4 ens2f0 ens3f1 2 3 kind-netdevsim-worker kind-netdevsim-worker2 ${PCI_PREFIX}:02.0 ${PCI_PREFIX}:03.1 0 $CLKID_W1_NIC2 $CLKID_W2_NIC1
   # Server 1 nic 1 port 1 (CUT WPC DPLL) <-> Server 3 nic 1
   ./configpair.sh 5 6 ens1f1 ens5f0 1 5 kind-netdevsim-worker kind-netdevsim-worker3 ${PCI_PREFIX}:01.1 ${PCI_PREFIX}:05.0 1 $CLKID_W1_NIC1 $CLKID_W3_NIC1
   # Server 1 nic 2 port 1 <-> Server 3 nic 2
-  ./configpair.sh 7 8 ens2f1 ens6f0 2 6 kind-netdevsim-worker kind-netdevsim-worker3 ${PCI_PREFIX}:02.1 ${PCI_PREFIX}:06.0 $CLKID_W1_NIC2 $CLKID_W3_NIC2
+  ./configpair.sh 7 8 ens2f1 ens6f0 2 6 kind-netdevsim-worker kind-netdevsim-worker3 ${PCI_PREFIX}:02.1 ${PCI_PREFIX}:06.0 0 $CLKID_W1_NIC2 $CLKID_W3_NIC2
   # Server 2 nic 2 (both ports share clock 4) <-> Server 3 nic 3
-  ./configpair.sh 9 10 ens4f0 ens7f0 4 7 kind-netdevsim-worker2 kind-netdevsim-worker3 ${PCI_PREFIX}:04.0 ${PCI_PREFIX}:07.0 $CLKID_W2_NIC2 $CLKID_W3_NIC3
-  ./configpair.sh 11 12 ens4f1 ens7f1 4 7 kind-netdevsim-worker2 kind-netdevsim-worker3 ${PCI_PREFIX}:04.1 ${PCI_PREFIX}:07.1 $CLKID_W2_NIC2 $CLKID_W3_NIC3
+  ./configpair.sh 9 10 ens4f0 ens7f0 4 7 kind-netdevsim-worker2 kind-netdevsim-worker3 ${PCI_PREFIX}:04.0 ${PCI_PREFIX}:07.0 0 $CLKID_W2_NIC2 $CLKID_W3_NIC3
+  ./configpair.sh 11 12 ens4f1 ens7f1 4 7 kind-netdevsim-worker2 kind-netdevsim-worker3 ${PCI_PREFIX}:04.1 ${PCI_PREFIX}:07.1 0 $CLKID_W2_NIC2 $CLKID_W3_NIC3
   # Server 1 nic 1 third port (same PHC as the receiver/transmitters)
-  ./configpair.sh 13 14 ens1f2 ens7f2 1 7 kind-netdevsim-worker kind-netdevsim-worker3 ${PCI_PREFIX}:01.2 ${PCI_PREFIX}:07.2 $CLKID_W1_NIC1 $CLKID_W3_NIC3
+  ./configpair.sh 13 14 ens1f2 ens7f2 1 7 kind-netdevsim-worker kind-netdevsim-worker3 ${PCI_PREFIX}:01.2 ${PCI_PREFIX}:07.2 0 $CLKID_W1_NIC1 $CLKID_W3_NIC3

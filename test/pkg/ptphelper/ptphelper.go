@@ -443,7 +443,11 @@ func ApplyE810PluginMutation(
 	}
 	if err := WaitForAppliedHoldoverSettings(&newPod, localMaxHoldoverOffset,
 		localHoldoverTimeout, maxInSpecOffset, 3*time.Minute); err != nil {
-		return cleanup, fmt.Errorf("waiting for daemon to apply E810 holdover settings: %w", err)
+		// The mutation and pod replacement already happened; restore the
+		// original PtpConfig before returning so the caller's error path does
+		// not leave the mutation installed.
+		cleanup()
+		return nil, fmt.Errorf("waiting for daemon to apply E810 holdover settings: %w", err)
 	}
 	return cleanup, nil
 }

@@ -362,6 +362,8 @@ should_deploy_gnss_sim() {
 # Export GNSS_SIM_* for the test framework for a T-GM mode run. Assumes the
 # pod was already deployed by deploy_gnss_sim.
 export_gnss_sim_env() {
+  # T-BC sets this list; never leak it into T-GM modes.
+  unset GNSS_SIM_WPC_IFACES PTP_TBC_IN_SYNC_CONDITION_THRESHOLD_NS
   export GNSS_SIM_API_PORT="${GNSS_SIM_API_PORT:-9200}"
   export GNSS_SIM_API_HOST="$(cat /tmp/gnss-sim-api-host 2>/dev/null || echo localhost)"
 

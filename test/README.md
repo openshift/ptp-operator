@@ -417,7 +417,7 @@ External GM constraints (algo `TBCExtGM`, `EXTERNAL_GM=true`):
 
 ![multi_tbc_extgm](doc/multi_tbc_extgm.svg)
 
-**Supported in the netdevsim / Kind simulator** with the current WPC T-GM placement: the clock under test is a 3-port WPC NIC on `worker` (`ens1f0` receiver, `ens1f1` DPLL, `ens1f2` transmitter) and the upstream grandmaster is the TGM (`test-wpc-grandmaster`) on the WPC NIC on `worker2` (`ens3f0` anchor + `ens3f1` sibling, GNSS from `gnss-sim`). Every WPC NIC gets its own DPLL/GNSS keyed by its E810 EUI-64 clock identity (clock-under-test NIC `001122.fffe.330102`, GM NIC `001122.fffe.330201`), and all ports of a NIC share that identity/PHC. `run-tests.sh` deploys gnss-sim for `tbc`, exports the WPC/GNSS overlay, and relaxes the T-BC in-sync threshold to 500 ns for simulated link jitter (hardware keeps 10 ns). The existing T-BC serial specs run unchanged, including announced `grandmasterIdentity` and the holdover transitions 6 → 135 → 165 → 248 → 6. The DPLL phase loop itself is idealized (reported phase offset is 0); see [T-BC emulation boundary](#t-bc-emulation-boundary-netdevsim) for the emulation boundary. Illustrative role placement:
+**Supported in the netdevsim / Kind simulator** with the current WPC T-GM placement: the clock under test is a 3-port WPC NIC on `worker` (`ens1f0` receiver, `ens1f1` DPLL, `ens1f2` transmitter) and the upstream grandmaster is the TGM (`test-wpc-grandmaster`) on the WPC NIC on `worker2` (`ens3f0` anchor + `ens3f1` sibling, GNSS from `gnss-sim`). Every WPC NIC gets its own DPLL/GNSS keyed by its E810 EUI-64 clock identity (clock-under-test NIC `001122.fffe.330102`, GM NIC `001122.fffe.330201`), and all ports of a NIC share that identity/PHC. `run-tests.sh` deploys gnss-sim for `tbc`, exports the WPC/GNSS overlay, and relaxes the T-BC in-sync threshold to 500 ns for simulated link jitter (hardware keeps 10 ns). The existing T-BC serial specs run unchanged, including announced `grandmasterIdentity` and the holdover/outage checks. The suite accepts lab transients (248 instead of 135, or 135 persisting after the holdover timeout instead of 165/248), so a pass does not prove the full 6 → 135 → 165 → 248 → 6 sequence. The DPLL phase loop itself is idealized (reported phase offset is 0); see [T-BC emulation boundary](#t-bc-emulation-boundary-netdevsim) for the emulation boundary. Illustrative role placement:
 
 ![scenario-tbc](doc/scenario-tbc.svg)
 
@@ -485,9 +485,11 @@ timer). As a result:
 - out-of-spec holdover is not driven by real phase drift;
 - SyncE and the physical 1PPS path are not modeled.
 
-The T-BC tests still verify the class transitions and events (6 → 135 in
-holdover, 165 after the holdover timeout, 248 in freerun, re-lock to 6),
-using the daemon's state changes rather than physical drift. Because the
+The T-BC tests verify the class transitions and events that the scenario
+can observe (6 → 135 in holdover; 165 after the holdover timeout or 135
+when no drift is seen; 248 in freerun; re-lock to 6), accepting lab
+transients rather than requiring every step, using the daemon's state
+changes rather than physical drift. Because the
 virtual links jitter by ~50–150 ns, `run-tests.sh` sets
 `PTP_TBC_IN_SYNC_CONDITION_THRESHOLD_NS=500` for netdevsim only; hardware
 keeps the T-BC profile default of 10 ns.
@@ -1324,8 +1326,10 @@ The `tbc` mode uses the current WPC T-GM path (no software GM): the clock under 
 is the 3-port WPC NIC on `worker` and the T-GM is on `worker2`. Each WPC
 NIC has its own DPLL/GNSS keyed by its E810 identity, so both are active
 at once. The existing T-BC serial specs run unchanged and verify the
-announced `grandmasterIdentity`, source qualification and the holdover
-transitions 6 → 135 → 165 → 248 → 6. The DPLL phase loop itself is
+announced `grandmasterIdentity`, source qualification and the holdover/
+outage checks. They accept lab transients (248 instead of 135, or 135
+persisting after the timeout), so a pass does not require the full
+6 → 135 → 165 → 248 → 6 sequence. The DPLL phase loop itself is
 idealized (reported phase offset stays 0), so physical pull-in/drift are
 not modeled; see [T-BC emulation boundary](#t-bc-emulation-boundary-netdevsim).
 
@@ -1364,7 +1368,7 @@ flowchart LR
 | TGMBC | GM + BC reach Locked CC6 | Both GM and BC achieve clock class 6 |
 | TGMBC | Cascading holdover on GNSS loss | Signal loss degrades GM CC, BC cascades; restore recovers both |
 | TBC | GM announcements / identity | Announced `grandmasterIdentity` matches the clock-under-test leading-port EUI-64 (`001122.fffe.330102`) |
-| TBC | Holdover transitions | 6 → 135 in-spec holdover → 165 out-of-spec → 248 freerun → re-lock 6 |
+| TBC | Holdover transitions | Observes 6 → 135 holdover, 165/248 or accepted transients after timeout, and re-lock 6; a pass does not require every transition |
 | TBC | Upstream outage/recovery | Source lost/qualified events and clock class measured through PMC |
 
 ---
