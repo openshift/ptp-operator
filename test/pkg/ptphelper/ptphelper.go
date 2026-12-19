@@ -397,14 +397,40 @@ func MutateProfile(profile *ptpv1.PtpConfig, profileName, nodeName string) *ptpv
 // ApplyE810PluginMutation fetches the latest PtpConfig, mutates the e810 plugin
 // holdover settings, applies the update, and restarts the daemon pod. It returns
 // a cleanup function that restores the original spec.
+//
+// When the daemon does not apply the mutation, cleanup is nil if the original
+// spec was restored. If that restore also fails, cleanup is still returned so
+// the caller can retry it; discarding it leaves the mutated PtpConfig in place
+// when KEEP_PTPCONFIG skips suite teardown.
 func ApplyE810PluginMutation(
 	pod *v1core.Pod,
 	ptpConfig *ptpv1.PtpConfig,
 	profileName, nodeName string,
 	l2Config l2exports.L2Info,
 	localMaxHoldoverOffset, localHoldoverTimeout, maxInSpecOffset int,
-) (cleanup func(), err error) {
+) (cleanup func() error, err error) {
 	originalSpec := ptpConfig.Spec.DeepCopy()
+	restore := func() error {
+		cur, getErr := client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Get(
+			context.Background(), ptpConfig.Name, metav1.GetOptions{})
+		if getErr != nil {
+			return fmt.Errorf("getting latest PtpConfig for restore: %w", getErr)
+		}
+		cur.Spec = *originalSpec
+		if _, updateErr := client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Update(
+			context.Background(), cur, metav1.UpdateOptions{}); updateErr != nil {
+			return fmt.Errorf("restoring original PtpConfig: %w", updateErr)
+		}
+		return nil
+	}
+	// Once the mutated spec is stored, a later failure must not drop restore.
+	// KEEP_PTPCONFIG skips suite teardown, so the caller has to retry it.
+	keepRestore := func(action string, actionErr error) (func() error, error) {
+		if restoreErr := restore(); restoreErr != nil {
+			return restore, fmt.Errorf("%s: %w; %v", action, actionErr, restoreErr)
+		}
+		return nil, fmt.Errorf("%s: %w", action, actionErr)
+	}
 
 	latest, err := client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Get(
 		context.Background(), ptpConfig.Name, metav1.GetOptions{})
@@ -423,31 +449,17 @@ func ApplyE810PluginMutation(
 
 	newPod, err := ReplaceTestPod(pod, 5*time.Minute)
 	if err != nil {
-		return nil, fmt.Errorf("restarting daemon pod: %w", err)
+		return keepRestore("restarting daemon pod", err)
 	}
 	*pod = newPod
 
-	cleanup = func() {
-		cur, err := client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Get(
-			context.Background(), ptpConfig.Name, metav1.GetOptions{})
-		if err != nil {
-			logrus.Errorf("Failed to get latest PtpConfig for restore: %v", err)
-			return
-		}
-		cur.Spec = *originalSpec
-		_, err = client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Update(
-			context.Background(), cur, metav1.UpdateOptions{})
-		if err != nil {
-			logrus.Errorf("Failed to restore original PtpConfig: %v", err)
-		}
-	}
+	cleanup = restore
 	if err := WaitForAppliedHoldoverSettings(&newPod, localMaxHoldoverOffset,
 		localHoldoverTimeout, maxInSpecOffset, 3*time.Minute); err != nil {
-		// The mutation and pod replacement already happened; restore the
-		// original PtpConfig before returning so the caller's error path does
-		// not leave the mutation installed.
-		cleanup()
-		return nil, fmt.Errorf("waiting for daemon to apply E810 holdover settings: %w", err)
+		// The mutation and pod replacement already happened. Restore before
+		// returning. If the API is down, keep the cleanup function so the
+		// caller can retry instead of leaving the mutated spec installed.
+		return keepRestore("waiting for daemon to apply E810 holdover settings", err)
 	}
 	return cleanup, nil
 }

@@ -4451,14 +4451,44 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				envIntDefault("PTP_TBC_LOCAL_HOLDOVER_TIMEOUT_S", 300),     // LocalHoldoverTimeout: safety net
 				100, // MaxInSpecOffset: DPLL in-spec/class 135 vs 165 bound
 			)
+			// Register before the error check. A failed apply may already have
+			// mutated the PtpConfig, and the returned function retries the
+			// restore when the first attempt hit an API error.
+			nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
+			var receiverConfig string
+			if restoreConfig != nil {
+				DeferCleanup(func() {
+					// Lines already in the log stay in the baseline. The wait
+					// below needs one more LOCKED after the restored profile
+					// restarts ptp4l; a 15s window absorbs runner/node skew.
+					since := time.Now().Add(-15 * time.Second)
+					var pidsBefore []int
+					lockedBefore := 0
+					if receiverConfig != "" {
+						var pidErr error
+						pidsBefore, pidErr = ptp4lPIDsOnNode(nodeName, receiverConfig)
+						Expect(pidErr).NotTo(HaveOccurred())
+						pod, podErr := ptphelper.GetPtpPodOnNode(nodeName)
+						Expect(podErr).NotTo(HaveOccurred())
+						var countErr error
+						lockedBefore, countErr = pods.CountPodLogMatchesSince(pod.Namespace, pod.Name, pkg.PtpContainerName,
+							`(?m)BC FSM: FREERUN to LOCKED`, false, since)
+						Expect(countErr).NotTo(HaveOccurred())
+					}
+					Expect(restoreConfig()).NotTo(HaveOccurred())
+					if receiverConfig != "" {
+						waitForRestoredTBCLock(nodeName, receiverConfig, pidsBefore, lockedBefore, since)
+					}
+				})
+			}
 			Expect(err).NotTo(HaveOccurred())
 
 			// Discover TT config (for PMC) and TR config (daemon publishes clock_class metric under receiver)
-			nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
 			cfgName, err := ptphelper.GetConfigForProfile(originalPtpConfig.Name, "tbc-tt", nil, &nodeName)
 			Expect(err).NotTo(HaveOccurred())
 			trCfgName, err := ptphelper.GetConfigForProfile(originalPtpConfig.Name, "tbc-tr", nil, &nodeName)
 			Expect(err).NotTo(HaveOccurred())
+			receiverConfig = trCfgName
 			ttNIC := ptptesthelper.NICInfo{
 				ConfigName:    strings.TrimPrefix(trCfgName, "/var/run/"),
 				PMCConfigName: strings.TrimPrefix(cfgName, "/var/run/"),
@@ -4470,7 +4500,6 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 
 			DeferCleanup(func() {
 				pmcMonitor.Stop()
-				restoreConfig()
 			})
 
 			// Track clock class transitions (only record when value changes)
@@ -5887,6 +5916,36 @@ func killTs2phcInBackground(stopChan chan struct{}, fullConfig testconfig.TestCo
 			time.Sleep(2 * time.Millisecond) // Keep hammering every 2 ms
 		}
 	}
+}
+
+// waitForRestoredTBCLock waits until a PtpConfig restore has restarted the
+// receiver ptp4l and the T-BC state machine has entered LOCKED.
+//
+// The restore is applied asynchronously. Until it is, the new state machine
+// is uninitialized and does not republish clock class, so metrics keep the
+// previous class 6. The next spec would treat that stale 6 as locked.
+// pidsBefore and lockedBefore are sampled before the restore call.
+func waitForRestoredTBCLock(nodeName, receiverConfig string, pidsBefore []int, lockedBefore int, since time.Time) {
+	Eventually(func() bool {
+		pids, err := ptp4lPIDsOnNode(nodeName, receiverConfig)
+		if err != nil || len(pids) != 1 {
+			return false
+		}
+		if len(pidsBefore) == 1 && pids[0] == pidsBefore[0] {
+			return false
+		}
+		pod, err := ptphelper.GetPtpPodOnNode(nodeName)
+		if err != nil {
+			return false
+		}
+		lockedNow, err := pods.CountPodLogMatchesSince(pod.Namespace, pod.Name, pkg.PtpContainerName,
+			`(?m)BC FSM: FREERUN to LOCKED`, false, since)
+		if err != nil {
+			return false
+		}
+		return lockedNow > lockedBefore
+	}, pkg.TimeoutIn3Minutes, 2*time.Second).Should(BeTrue(),
+		"receiver ptp4l %s should restart and the T-BC should re-enter LOCKED after the PtpConfig restore", receiverConfig)
 }
 
 // waitForTBCClockClass waits for the receiver's clock class. Config-labeled

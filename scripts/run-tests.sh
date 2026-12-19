@@ -359,11 +359,32 @@ should_deploy_gnss_sim() {
   esac
 }
 
+# A caller-supplied in-sync threshold is distinct from the 500 ns value
+# this script generates for the netdevsim T-BC. Mode switches must drop the
+# generated value without erasing the caller's.
+if [[ -n "${PTP_TBC_IN_SYNC_CONDITION_THRESHOLD_NS+x}" ]]; then
+  PTP_TBC_THRESHOLD_CALLER_SET=1
+  PTP_TBC_THRESHOLD_CALLER_VALUE="${PTP_TBC_IN_SYNC_CONDITION_THRESHOLD_NS}"
+else
+  PTP_TBC_THRESHOLD_CALLER_SET=0
+  PTP_TBC_THRESHOLD_CALLER_VALUE=
+fi
+
+restore_caller_tbc_threshold() {
+  if [[ "${PTP_TBC_THRESHOLD_CALLER_SET}" -eq 1 ]]; then
+    export PTP_TBC_IN_SYNC_CONDITION_THRESHOLD_NS="${PTP_TBC_THRESHOLD_CALLER_VALUE}"
+  else
+    unset PTP_TBC_IN_SYNC_CONDITION_THRESHOLD_NS
+  fi
+}
+
 # Export GNSS_SIM_* for the test framework for a T-GM mode run. Assumes the
 # pod was already deployed by deploy_gnss_sim.
 export_gnss_sim_env() {
-  # T-BC sets this list; never leak it into T-GM modes.
-  unset GNSS_SIM_WPC_IFACES PTP_TBC_IN_SYNC_CONDITION_THRESHOLD_NS
+  # T-BC sets this list and the simulator threshold; never leak either into
+  # T-GM modes. Put back a threshold the caller set before this script ran.
+  unset GNSS_SIM_WPC_IFACES
+  restore_caller_tbc_threshold
   export GNSS_SIM_API_PORT="${GNSS_SIM_API_PORT:-9200}"
   export GNSS_SIM_API_HOST="$(cat /tmp/gnss-sim-api-host 2>/dev/null || echo localhost)"
 
@@ -397,7 +418,8 @@ export_tbc_gnss_sim_env() {
 }
 
 clear_gnss_sim_env() {
-  unset GNSS_SIM_API_HOST GNSS_SIM_NMEA_DEVICE GNSS_SIM_IFACE1 GNSS_SIM_IFACE2 GNSS_SIM_WPC_IFACES PTP_TBC_IN_SYNC_CONDITION_THRESHOLD_NS
+  unset GNSS_SIM_API_HOST GNSS_SIM_NMEA_DEVICE GNSS_SIM_IFACE1 GNSS_SIM_IFACE2 GNSS_SIM_WPC_IFACES
+  restore_caller_tbc_threshold
 }
 
 GNSS_SIM_DEPLOYED=0
