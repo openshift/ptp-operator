@@ -256,6 +256,10 @@ spec:
                       type: string
                   type: object
                 type: array
+              oscillatorModel:
+                description: OscillatorModel is the oscillator module part number
+                  detected by linuxptp-daemon.
+                type: string
               sync:
                 description: |-
                   Sync contains the current PTP synchronization snapshot for this node.
