@@ -4636,24 +4636,58 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 
 			// 0. Modify E810 plugin settings, restart pod, and register cleanup
 			originalPtpConfig := (*ptpv1.PtpConfig)(fullConfig.DiscoveredClockUnderTestPtpConfig)
+			nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
+			// Record the receiver config before the mutation. Apply can fail
+			// after the spec is stored and return before the lookup below;
+			// the cleanup wait still needs this path.
+			receiverConfig, err := ptphelper.GetConfigForProfile(originalPtpConfig.Name, "tbc-tr", nil, &nodeName)
+			Expect(err).NotTo(HaveOccurred())
 			restoreConfig, err := ptphelper.ApplyE810PluginMutation(
 				fullConfig.DiscoveredClockUnderTestPod,
 				originalPtpConfig,
 				*originalPtpConfig.Spec.Profile[0].Name,
-				fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName,
+				nodeName,
 				fullConfig.L2Config,
 				envIntDefault("PTP_TBC_LOCAL_MAX_HOLDOVER_OFFSET_NS", 500), // LocalMaxHoldoverOffSet: DPLL free-run bound
 				envIntDefault("PTP_TBC_LOCAL_HOLDOVER_TIMEOUT_S", 300),     // LocalHoldoverTimeout: safety net
 				100, // MaxInSpecOffset: DPLL in-spec/class 135 vs 165 bound
 			)
+			// Register before the error check. Apply returns this function
+			// whenever the mutated spec was stored, including when a later
+			// step fails.
+			if restoreConfig != nil {
+				DeferCleanup(func() {
+					// The daemon applies the restored profile long after this
+					// call returns, and the old T-BC keeps logging LOCKED until
+					// that happens. Count clock registrations first, restore,
+					// then accept only a LOCKED status written after the new
+					// registration. Restore even when the count panics: the
+					// runner keeps the PtpConfig after the suite.
+					since := time.Now().Add(-30 * time.Minute)
+					configBase := strings.TrimPrefix(receiverConfig, "/var/run/")
+					restored := false
+					defer func() {
+						if !restored {
+							_ = restoreConfig()
+						}
+					}()
+					addClocksBefore, baselineErr := countTBCAddClock(nodeName, configBase, since)
+					restored = true
+					restoreErr := restoreConfig()
+					if restoreErr == nil && baselineErr == nil && configBase != "" {
+						waitForRestoredTBCLock(nodeName, configBase, addClocksBefore, since)
+					}
+					Expect(errors.Join(restoreErr, baselineErr)).NotTo(HaveOccurred())
+				})
+			}
 			Expect(err).NotTo(HaveOccurred())
 
 			// Discover TT config (for PMC) and TR config (daemon publishes clock_class metric under receiver)
-			nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
 			cfgName, err := ptphelper.GetConfigForProfile(originalPtpConfig.Name, "tbc-tt", nil, &nodeName)
 			Expect(err).NotTo(HaveOccurred())
 			trCfgName, err := ptphelper.GetConfigForProfile(originalPtpConfig.Name, "tbc-tr", nil, &nodeName)
 			Expect(err).NotTo(HaveOccurred())
+			receiverConfig = trCfgName
 			ttNIC := ptptesthelper.NICInfo{
 				ConfigName:    strings.TrimPrefix(trCfgName, "/var/run/"),
 				PMCConfigName: strings.TrimPrefix(cfgName, "/var/run/"),
@@ -4665,7 +4699,6 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 
 			DeferCleanup(func() {
 				pmcMonitor.Stop()
-				restoreConfig()
 			})
 
 			// Track clock class transitions (only record when value changes)
@@ -5157,6 +5190,12 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 			ttCfgName, err := ptphelper.GetConfigForProfile(ptpConfig.Name, "tbc-tt", nil, &nodeName)
 			Expect(err).NotTo(HaveOccurred())
 			trConfigName := strings.TrimPrefix(trCfgName, "/var/run/")
+
+			By("Confirming the T-BC state machine is LOCKED")
+			// Clock class 6 survives the profile restore: the new state machine
+			// stays uninitialized and does not republish it. The delay must
+			// wait until the latest status line for this config is LOCKED.
+			waitForTBCStatusLocked(nodeName, trConfigName)
 
 			By("Confirming the T-BC is initially locked")
 			waitForTBCClockClass(fullConfig, trConfigName, ttCfgName, "6", pkg.TimeoutInterval2Seconds)
@@ -6082,6 +6121,120 @@ func killTs2phcInBackground(stopChan chan struct{}, fullConfig testconfig.TestCo
 			time.Sleep(2 * time.Millisecond) // Keep hammering every 2 ms
 		}
 	}
+}
+
+const tbcStatusLocked = "s2"
+
+func tbcAddClockMarker(configBase string) string {
+	return "AddClock: registered T-BC clock for config " + configBase
+}
+
+// tbcLockedAfterAddClock reports whether configBase has logged LOCKED after
+// the first clock registration that follows addClocksBefore. Registrations
+// already in the log belong to the previous T-BC, which stays LOCKED until
+// the restored profile is applied.
+func tbcLockedAfterAddClock(log, configBase string, addClocksBefore int) bool {
+	if configBase == "" || addClocksBefore < 0 {
+		return false
+	}
+	marker := tbcAddClockMarker(configBase)
+	seen := 0
+	start := 0
+	idx := -1
+	for {
+		rel := strings.Index(log[start:], marker)
+		if rel < 0 {
+			break
+		}
+		abs := start + rel
+		if seen == addClocksBefore {
+			idx = abs
+			break
+		}
+		seen++
+		start = abs + len(marker)
+	}
+	if idx < 0 {
+		return false
+	}
+	token := "]:[" + configBase + "]"
+	for _, line := range strings.Split(log[idx:], "\n") {
+		if strings.Contains(line, token) && strings.Contains(line, "T-BC-STATUS "+tbcStatusLocked) {
+			return true
+		}
+	}
+	return false
+}
+
+// latestTBCStatus returns the last T-BC-STATUS value logged for configBase.
+func latestTBCStatus(log, configBase string) (string, bool) {
+	if configBase == "" {
+		return "", false
+	}
+	token := "]:[" + configBase + "]"
+	var status string
+	found := false
+	for _, line := range strings.Split(log, "\n") {
+		if !strings.Contains(line, token) || !strings.Contains(line, "T-BC-STATUS ") {
+			continue
+		}
+		fields := strings.Fields(line[strings.LastIndex(line, "T-BC-STATUS ")+len("T-BC-STATUS "):])
+		if len(fields) == 0 {
+			continue
+		}
+		status = fields[0]
+		found = true
+	}
+	return status, found
+}
+
+func tbcDaemonLog(nodeName string, since time.Time) (string, error) {
+	// Find, not Get: GetPtpPodOnNode asserts, and this runs in the holdover
+	// cleanup before the profile restore.
+	pod, err := ptphelper.FindPtpPodOnNode(nodeName)
+	if err != nil {
+		return "", err
+	}
+	return pods.GetPodLogSnapshot(pod.Namespace, pod.Name, pkg.PtpContainerName, since)
+}
+
+func countTBCAddClock(nodeName, configBase string, since time.Time) (int, error) {
+	if configBase == "" {
+		return 0, fmt.Errorf("receiver ptp4l config was not discovered on node %s", nodeName)
+	}
+	log, err := tbcDaemonLog(nodeName, since)
+	if err != nil {
+		return 0, err
+	}
+	return strings.Count(log, tbcAddClockMarker(configBase)), nil
+}
+
+// waitForRestoredTBCLock waits until the profile restore has registered a new
+// T-BC and that state machine has entered LOCKED. addClocksBefore is the
+// number of registrations already in the log before the restore call.
+func waitForRestoredTBCLock(nodeName, configBase string, addClocksBefore int, since time.Time) {
+	Eventually(func() bool {
+		log, err := tbcDaemonLog(nodeName, since)
+		if err != nil {
+			return false
+		}
+		return tbcLockedAfterAddClock(log, configBase, addClocksBefore)
+	}, pkg.TimeoutIn3Minutes, 2*time.Second).Should(BeTrue(),
+		"receiver %s should re-enter LOCKED after the restored profile registers a new T-BC", configBase)
+}
+
+// waitForTBCStatusLocked waits until the newest status line for configBase is
+// LOCKED. A stale clock-class gauge is not accepted.
+func waitForTBCStatusLocked(nodeName, configBase string) {
+	Eventually(func() bool {
+		log, err := tbcDaemonLog(nodeName, time.Now().Add(-2*time.Minute))
+		if err != nil {
+			return false
+		}
+		status, ok := latestTBCStatus(log, configBase)
+		return ok && status == tbcStatusLocked
+	}, pkg.TimeoutIn3Minutes, 2*time.Second).Should(BeTrue(),
+		"receiver %s latest T-BC-STATUS should be LOCKED (%s)", configBase, tbcStatusLocked)
 }
 
 // waitForTBCClockClass waits for the receiver's clock class. Config-labeled

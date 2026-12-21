@@ -9,8 +9,10 @@ set -euo pipefail
 #   <name of the interface on side 1 (ptp1)> <name of the interface on side 2 (ptp1)> \
 #   <port1 ptp clock ID A (/dev/ptpA)> <port2 ptp clock ID B (/dev/ptpB)> \
 #   <port1 container name> <port2 container name> <port1 pci ID> <port2 pci ID> \
-#   [wpc]
+#   [wpc] [hw_clock_id1] [hw_clock_id2]
 #   wpc=1 enables DPLL + GNSS emulation on the port1 (side 1) NIC (WPC NIC).
+#   hw_clock_idN is the NIC's E810 EUI-64 identity (DSN + DPLL clock_id); it
+#   defaults to the EUI-64 of that port's MAC.
 
 NSIM_DEV_1_ID=$1
 NSIM_DEV_2_ID=$2
@@ -23,6 +25,8 @@ CONTAINER2=$8
 PCI1=$9
 PCI2=${10}
 WPC=${11:-0}
+HW_CLK_1_ARG=${12:-}
+HW_CLK_2_ARG=${13:-}
 
 NSIM_DEV_1_SYS=/sys/bus/pci/devices/$PCI1
 NSIM_DEV_2_SYS=/sys/bus/pci/devices/$PCI2
@@ -105,9 +109,18 @@ set -x
 
 cleanup_ns
 
-# Format: id pci clk [ports queues wpc] — wpc=1 enables DPLL + GNSS on that device.
-echo "$NSIM_DEV_1_ID $PCI1 $CLK1 1 1 $WPC" >$NSIM_DEV_SYS_NEW
-echo "$NSIM_DEV_2_ID $PCI2 $CLK2 1 1 0" >$NSIM_DEV_SYS_NEW
+# E810-style clock identity: EUI-64 of the interface MAC
+# 00:11:22:33:<id1>:<id2> -> 00-11-22-ff-fe-33-<id1>-<id2>. The daemon
+# resolves the leading clock ID from the fake PCI DSN and formats it as
+# the EUI-64 expected by the tests.
+# Each port of one NIC shares the NIC clock identity: use the supplied
+# per-NIC EUI-64 when given, otherwise derive it from this port's MAC.
+HW_CLK_1=${HW_CLK_1_ARG:-$((0x001122fffe330000 | (16#$NSIM_DEV_1_ID << 8) | 16#$NSIM_DEV_2_ID))}
+HW_CLK_2=${HW_CLK_2_ARG:-$((0x001122fffe330000 | (16#$NSIM_DEV_2_ID << 8) | 16#$NSIM_DEV_1_ID))}
+
+# Format: id pci clk [ports queues wpc hw_clock_id] — wpc=1 enables DPLL + GNSS on that device.
+echo "$NSIM_DEV_1_ID $PCI1 $CLK1 1 1 $WPC $HW_CLK_1" >$NSIM_DEV_SYS_NEW
+echo "$NSIM_DEV_2_ID $PCI2 $CLK2 1 1 0 $HW_CLK_2" >$NSIM_DEV_SYS_NEW
 udevadm settle
 setup_ns
 

@@ -1,117 +1,120 @@
 <mxfile host="Electron" agent="Cursor" version="28.2.8" pages="26">
 <diagram id="ptp-test-ptp-ci-direct-45ca0e3b" name="ptp-ci-direct">
-    <mxGraphModel dx="1222" dy="819" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1100" pageHeight="1100" math="0" shadow="0">
+    <mxGraphModel dx="1222" dy="819" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1100" pageHeight="1130" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
         <mxCell id="title" value="PTP CI netdevsim cluster — direct server-to-server connections" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=16;fontStyle=1;" vertex="1" parent="1">
           <mxGeometry x="120" y="15" width="860" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="scripts/configServers.sh — no switch: every link is a point-to-point netdevsim LAN; ports on the same NIC share one PHC (clock)" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="7 direct netdevsim links, no switch; ports of one NIC share a PHC; WPC NICs (marked) share one E810 identity" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
           <mxGeometry x="120" y="42" width="860" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="vm" value="netdevsim CI VM (kind workers = podman containers)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=8;spacingTop=2;fontSize=10;fontColor=#999999;" vertex="1" parent="1">
-          <mxGeometry x="100" y="70" width="650" height="1000" as="geometry" />
+        <mxCell id="srv1" value='&lt;b&gt;kind-netdevsim-worker&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:10px" color="#666666"&gt;server 1 — 2 NICs, 5 ports&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;fontColor=#333333;strokeColor=#666666;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="80" width="430" height="330" as="geometry" />
         </mxCell>
-        <mxCell id="srv1" value="&lt;b&gt;kind-netdevsim-worker&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;server 1 — 2 NICs, 4 ports&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;fontColor=#333333;strokeColor=#666666;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="80" width="290" height="270" as="geometry" />
+        <mxCell id="srv1-nic1" value="nic1 (clk 1) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="100" width="140" height="165" as="geometry" />
         </mxCell>
-        <mxCell id="srv1-nic1" value="nic1 (clk 1, 0000:1f:01)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="100" width="130" height="115" as="geometry" />
-        </mxCell>
-        <mxCell id="srv1-ens1f1" value="&lt;b&gt;ens1f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;00:11:22:33:05:06&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="srv1-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+        <mxCell id="srv1-ens1f1" value='&lt;b&gt;ens1f1&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;00:11:22:33:05:06&lt;/font&gt;&lt;br&gt;&lt;font style="font-size:8px" color="#82b366"&gt;wpc=1 · DPLL&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="srv1-nic1">
+          <mxGeometry x="20" y="18" width="120" height="44" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens1f0" value="&lt;b&gt;ens1f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;00:11:22:33:01:02&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv1-nic1">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv1-nic2" value="nic2 (clk 2, 0000:1f:02)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="225" width="130" height="115" as="geometry" />
+        <mxCell id="srv1-ens1f2" value="&lt;b&gt;ens1f2&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;00:11:22:33:13:14&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="srv1-nic1">
+          <mxGeometry x="20" y="118" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv1-nic2" value="nic2 (clk 2)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="280" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens2f1" value="&lt;b&gt;ens2f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;00:11:22:33:07:08&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" vertex="1" parent="srv1-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens2f0" value="&lt;b&gt;ens2f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;00:11:22:33:03:04&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;" vertex="1" parent="srv1-nic2">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2" value="&lt;b&gt;kind-netdevsim-worker2&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;server 2 — 2 NICs, 4 ports&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;fontColor=#333333;strokeColor=#666666;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="420" width="290" height="270" as="geometry" />
+          <mxGeometry x="120" y="420" width="430" height="270" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-nic1" value="nic1 (clk 3, 0000:1f:03)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="440" width="130" height="115" as="geometry" />
+        <mxCell id="srv2-nic1" value="nic1 (clk 3) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="440" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens3f1" value="&lt;b&gt;ens3f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;00:11:22:33:04:03&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;" vertex="1" parent="srv2-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-ens3f0" value="&lt;b&gt;ens3f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;00:11:22:33:02:01&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv2-nic1">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+        <mxCell id="srv2-ens3f0" value='&lt;b&gt;ens3f0&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;00:11:22:33:02:01&lt;/font&gt;&lt;br&gt;&lt;font style="font-size:8px" color="#82b366"&gt;wpc=1 · DPLL+GNSS&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv2-nic1">
+          <mxGeometry x="20" y="68" width="120" height="44" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-nic2" value="nic2 (clk 4, 0000:1f:04)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="565" width="130" height="115" as="geometry" />
+        <mxCell id="srv2-nic2" value="nic2 (clk 4)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="565" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens4f0" value="&lt;b&gt;ens4f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;00:11:22:33:09:10&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="srv2-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens4f1" value="&lt;b&gt;ens4f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;00:11:22:33:11:12&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;" vertex="1" parent="srv2-nic2">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3" value="&lt;b&gt;kind-netdevsim-worker3&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;server 3 — 3 NICs, 4 ports&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;fontColor=#333333;strokeColor=#666666;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="760" width="290" height="297" as="geometry" />
+        <mxCell id="srv3" value='&lt;b&gt;kind-netdevsim-worker3&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:10px" color="#666666"&gt;server 3 — 3 NICs, 5 ports&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;fontColor=#333333;strokeColor=#666666;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="760" width="430" height="340" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic3" value="nic3 (clk 7, 0000:1f:07)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="780" width="130" height="115" as="geometry" />
+        <mxCell id="srv3-nic3" value="nic3 (clk 7)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="780" width="140" height="165" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens7f1" value="&lt;b&gt;ens7f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;00:11:22:33:12:11&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;" vertex="1" parent="srv3-nic3">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens7f0" value="&lt;b&gt;ens7f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;00:11:22:33:10:09&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="srv3-nic3">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic2" value="nic2 (clk 6, 0000:1f:06)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="905" width="130" height="66" as="geometry" />
+        <mxCell id="srv3-ens7f2" value="&lt;b&gt;ens7f2&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;00:11:22:33:14:13&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="srv3-nic3">
+          <mxGeometry x="20" y="118" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv3-nic2" value="nic2 (clk 6)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="950" width="140" height="66" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens6f0" value="&lt;b&gt;ens6f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;00:11:22:33:08:07&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" vertex="1" parent="srv3-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic1" value="nic1 (clk 5, 0000:1f:05)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="981" width="130" height="66" as="geometry" />
+        <mxCell id="srv3-nic1" value="nic1 (clk 5)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="1026" width="140" height="66" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens5f0" value="&lt;b&gt;ens5f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;00:11:22:33:06:05&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="srv3-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="e-l1" value="L1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=none;endFill=0;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=10;fontStyle=1;fontColor=#6c8ebf;" edge="1" parent="1" source="srv1-ens1f0" target="srv2-ens3f0">
+        <mxCell id="e-l1" value="L1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=none;endFill=0;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=10;fontStyle=1;fontColor=#6c8ebf;" edge="1" parent="1" source="srv1-ens1f0" target="srv2-ens3f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="590" y="188" />
+              <mxPoint x="590" y="168" />
               <mxPoint x="590" y="528" />
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l2" value="L2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=none;endFill=0;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;fontStyle=1;fontColor=#d79b00;" edge="1" parent="1" source="srv1-ens2f0" target="srv2-ens3f1">
+        <mxCell id="e-l2" value="L2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=none;endFill=0;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;fontStyle=1;fontColor=#d79b00;" edge="1" parent="1" source="srv1-ens2f0" target="srv2-ens3f1">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="570" y="313" />
+              <mxPoint x="570" y="368" />
               <mxPoint x="570" y="478" />
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l3" value="L3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=none;endFill=0;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;fontStyle=1;fontColor=#82b366;" edge="1" parent="1" source="srv1-ens1f1" target="srv3-ens5f0">
+        <mxCell id="e-l3" value="L3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=none;endFill=0;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;fontStyle=1;fontColor=#82b366;" edge="1" parent="1" source="srv1-ens1f1" target="srv3-ens5f0">
           <mxGeometry x="0.25" relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="700" y="138" />
-              <mxPoint x="700" y="1019" />
+              <mxPoint x="700" y="1064" />
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l4" value="L4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=none;endFill=0;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=10;fontStyle=1;fontColor=#9673a6;" edge="1" parent="1" source="srv1-ens2f1" target="srv3-ens6f0">
+        <mxCell id="e-l4" value="L4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=none;endFill=0;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=10;fontStyle=1;fontColor=#9673a6;" edge="1" parent="1" source="srv1-ens2f1" target="srv3-ens6f0">
           <mxGeometry x="-0.25" relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="680" y="263" />
-              <mxPoint x="680" y="943" />
+              <mxPoint x="680" y="318" />
+              <mxPoint x="680" y="988" />
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l5" value="L5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=none;endFill=0;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;fontStyle=1;fontColor=#d6b656;" edge="1" parent="1" source="srv2-ens4f0" target="srv3-ens7f0">
+        <mxCell id="e-l5" value="L5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=none;endFill=0;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;fontStyle=1;fontColor=#d6b656;" edge="1" parent="1" source="srv2-ens4f0" target="srv3-ens7f0">
           <mxGeometry x="-0.25" relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="630" y="603" />
@@ -119,7 +122,7 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l6" value="L6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=none;endFill=0;fillColor=#f8cecc;strokeColor=#b85450;fontSize=10;fontStyle=1;fontColor=#b85450;" edge="1" parent="1" source="srv2-ens4f1" target="srv3-ens7f1">
+        <mxCell id="e-l6" value="L6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=none;endFill=0;fillColor=#f8cecc;strokeColor=#b85450;fontSize=10;fontStyle=1;fontColor=#b85450;" edge="1" parent="1" source="srv2-ens4f1" target="srv3-ens7f1">
           <mxGeometry x="0.25" relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="610" y="653" />
@@ -127,11 +130,19 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="legend-links" value="&lt;b&gt;Links (point-to-point netdevsim)&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#6c8ebf&quot;&gt;■&lt;/font&gt; &lt;b&gt;L1&lt;/b&gt; worker.ens1f0 ↔ worker2.ens3f0 — GM ↔ BC1 slave / OC&lt;br&gt;&lt;font color=&quot;#d79b00&quot;&gt;■&lt;/font&gt; &lt;b&gt;L2&lt;/b&gt; worker.ens2f0 ↔ worker2.ens3f1 — GM ↔ BC2 slave&lt;br&gt;&lt;font color=&quot;#82b366&quot;&gt;■&lt;/font&gt; &lt;b&gt;L3&lt;/b&gt; worker.ens1f1 ↔ worker3.ens5f0 — BC1 master ↔ slave 1&lt;br&gt;&lt;font color=&quot;#9673a6&quot;&gt;■&lt;/font&gt; &lt;b&gt;L4&lt;/b&gt; worker.ens2f1 ↔ worker3.ens6f0 — BC2 master ↔ slave 2&lt;br&gt;&lt;font color=&quot;#d6b656&quot;&gt;■&lt;/font&gt; &lt;b&gt;L5&lt;/b&gt; worker2.ens4f0 ↔ worker3.ens7f0 — GM ↔ follower port 0&lt;br&gt;&lt;font color=&quot;#b85450&quot;&gt;■&lt;/font&gt; &lt;b&gt;L6&lt;/b&gt; worker2.ens4f1 ↔ worker3.ens7f1 — GM ↔ follower port 1" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacing=4;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="770" y="100" width="310" height="200" as="geometry" />
+        <mxCell id="e-l7" value="L7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=none;endFill=0;fillColor=#b0e3e6;strokeColor=#0e8088;fontSize=10;fontStyle=1;fontColor=#0e8088;" edge="1" parent="1" source="srv1-ens1f2" target="srv3-ens7f2">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="218" />
+              <mxPoint x="720" y="918" />
+            </Array>
+          </mxGeometry>
         </mxCell>
-        <mxCell id="legend-scenarios" value="&lt;b&gt;Scenario roles&lt;/b&gt;&lt;br&gt;&lt;b&gt;OC&lt;/b&gt;: GM = worker2, slave = worker (any link, e.g. L1)&lt;br&gt;&lt;b&gt;BC&lt;/b&gt;: GM = worker2 → BC = worker nic1 → slave1 = worker3 (L1, L3)&lt;br&gt;&lt;b&gt;DualNICBC / HA&lt;/b&gt;: GM = worker2 nic1 (ens3f0 + ens3f1), BC1 = worker nic1, BC2 = worker nic2, slave1/2 = worker3 (L1–L4)&lt;br&gt;&lt;b&gt;DualFollower&lt;/b&gt;: GM = worker2 nic2 (ens4f0 + ens4f1), follower = worker3 nic3 (ens7f0 + ens7f1) (L5, L6)&lt;br&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;Each link is a 2-port LAN (no switch). Ports on the same NIC share one PHC. A GM feeding two remote ports uses two ports on the same NIC.&lt;/font&gt;" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacing=4;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="770" y="340" width="310" height="330" as="geometry" />
+        <mxCell id="legend-links" value='&lt;b&gt;Links (point-to-point netdevsim)&lt;/b&gt;&lt;br&gt;&lt;font color="#6c8ebf"&gt;■&lt;/font&gt; &lt;b&gt;L1&lt;/b&gt; worker.ens1f0 ↔ worker2.ens3f0 — WPC GM anchor ↔ T-BC receiver / BC slave / OC&lt;br&gt;&lt;font color="#d79b00"&gt;■&lt;/font&gt; &lt;b&gt;L2&lt;/b&gt; worker.ens2f0 ↔ worker2.ens3f1 — WPC GM sibling ↔ worker nic2&lt;br&gt;&lt;font color="#82b366"&gt;■&lt;/font&gt; &lt;b&gt;L3&lt;/b&gt; worker.ens1f1 ↔ worker3.ens5f0 — clock-under-test DPLL / transmitter 1&lt;br&gt;&lt;font color="#9673a6"&gt;■&lt;/font&gt; &lt;b&gt;L4&lt;/b&gt; worker.ens2f1 ↔ worker3.ens6f0 — worker nic2 ↔ worker3 nic2&lt;br&gt;&lt;font color="#d6b656"&gt;■&lt;/font&gt; &lt;b&gt;L5&lt;/b&gt; worker2.ens4f0 ↔ worker3.ens7f0 — follower port 0&lt;br&gt;&lt;font color="#b85450"&gt;■&lt;/font&gt; &lt;b&gt;L6&lt;/b&gt; worker2.ens4f1 ↔ worker3.ens7f1 — follower port 1&lt;br&gt;&lt;font color="#0e8088"&gt;■&lt;/font&gt; &lt;b&gt;L7&lt;/b&gt; worker.ens1f2 ↔ worker3.ens7f2 — T-BC transmitter 2' style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacing=4;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="770" y="100" width="310" height="240" as="geometry" />
+        </mxCell>
+        <mxCell id="legend-scenarios" value='&lt;b&gt;Scenario roles&lt;/b&gt;&lt;br&gt;&lt;b&gt;OC&lt;/b&gt;: GM = worker2, slave = worker (any link, e.g. L1)&lt;br&gt;&lt;b&gt;BC&lt;/b&gt;: GM = worker2 → BC = worker nic1 → slave1 = worker3 (L1, L3)&lt;br&gt;&lt;b&gt;DualNICBC / HA&lt;/b&gt;: GM = worker2 nic1 (ens3f0 + ens3f1), BC1 = worker nic1, BC2 = worker nic2, slave1/2 = worker3 (L1–L4)&lt;br&gt;&lt;b&gt;DualFollower&lt;/b&gt;: GM = worker2 nic2 (ens4f0 + ens4f1), follower = worker3 nic3 (ens7f0 + ens7f1) (L5, L6)&lt;br&gt;&lt;b&gt;T-BC&lt;/b&gt;: clock under test = worker nic1 (ens1f0 receiver, ens1f1 DPLL, ens1f2 transmitter), WPC T-GM = worker2 nic1 (ens3f0 + ens3f1, GNSS) (L1, L2, L3, L7)&lt;br&gt;&lt;br&gt;&lt;font style="font-size:10px" color="#666666"&gt;Each link is a 2-port LAN (no switch). Ports of one NIC share one PHC. WPC NICs also share the E810 clock identity shown (id); only the wpc=1 port carries the DPLL, GNSS only on the GM anchor.&lt;/font&gt;' style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacing=4;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="770" y="340" width="310" height="390" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>
@@ -144,104 +155,101 @@
         <mxCell id="title" value="Scenario: OC — grandmaster + ordinary clock slave" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=16;fontStyle=1;" vertex="1" parent="1">
           <mxGeometry x="120" y="15" width="860" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="Example solver solution — GM: worker2.ens3f0, OC slave: worker.ens1f0 (link L1); any direct link can host the pair" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="GM: worker2.ens3f0; OC slave: worker.ens1f0 (L1); any direct link can host the pair" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
           <mxGeometry x="120" y="42" width="860" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="vm" value="netdevsim CI VM (kind workers = podman containers)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=8;spacingTop=2;fontSize=10;fontColor=#999999;" vertex="1" parent="1">
-          <mxGeometry x="100" y="70" width="650" height="1000" as="geometry" />
-        </mxCell>
         <mxCell id="srv1" value="&lt;b&gt;kind-netdevsim-worker&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;CLOCK UNDER TEST (OC) — test-slave1&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="80" width="290" height="270" as="geometry" />
+          <mxGeometry x="120" y="80" width="430" height="270" as="geometry" />
         </mxCell>
-        <mxCell id="srv1-nic1" value="nic1 (clk 1, 0000:1f:01)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="100" width="130" height="115" as="geometry" />
+        <mxCell id="srv1-nic1" value="nic1 (clk 1) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="100" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens1f1" value="&lt;b&gt;ens1f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens1f0" value="&lt;b&gt;ens1f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;OC slave&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv1-nic1">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv1-nic2" value="nic2 (clk 2, 0000:1f:02)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="225" width="130" height="115" as="geometry" />
+        <mxCell id="srv1-nic2" value="nic2 (clk 2)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="225" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens2f1" value="&lt;b&gt;ens2f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens2f0" value="&lt;b&gt;ens2f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic2">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2" value="&lt;b&gt;kind-netdevsim-worker2&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;GRANDMASTER — test-grandmaster&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="420" width="290" height="270" as="geometry" />
+          <mxGeometry x="120" y="420" width="430" height="270" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-nic1" value="nic1 (clk 3, 0000:1f:03)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="440" width="130" height="115" as="geometry" />
+        <mxCell id="srv2-nic1" value="nic1 (clk 3) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="440" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens3f1" value="&lt;b&gt;ens3f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens3f0" value="&lt;b&gt;ens3f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;GM port&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv2-nic1">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-nic2" value="nic2 (clk 4, 0000:1f:04)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="565" width="130" height="115" as="geometry" />
+        <mxCell id="srv2-nic2" value="nic2 (clk 4)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="565" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens4f0" value="&lt;b&gt;ens4f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens4f1" value="&lt;b&gt;ens4f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic2">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv3" value="&lt;b&gt;kind-netdevsim-worker3&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;no ptpconfig in this scenario&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="760" width="290" height="297" as="geometry" />
+          <mxGeometry x="120" y="760" width="430" height="297" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic3" value="nic3 (clk 7, 0000:1f:07)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="780" width="130" height="115" as="geometry" />
+        <mxCell id="srv3-nic3" value="nic3 (clk 7)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="780" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens7f1" value="&lt;b&gt;ens7f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic3">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens7f0" value="&lt;b&gt;ens7f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic3">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic2" value="nic2 (clk 6, 0000:1f:06)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="905" width="130" height="66" as="geometry" />
+        <mxCell id="srv3-nic2" value="nic2 (clk 6)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="905" width="140" height="66" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens6f0" value="&lt;b&gt;ens6f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic1" value="nic1 (clk 5, 0000:1f:05)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="981" width="130" height="66" as="geometry" />
+        <mxCell id="srv3-nic1" value="nic1 (clk 5)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="981" width="140" height="66" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens5f0" value="&lt;b&gt;ens5f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="e-l1" value="L1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=10;fontStyle=1;fontColor=#6c8ebf;" edge="1" parent="1" source="srv2-ens3f0" target="srv1-ens1f0">
+        <mxCell id="e-l1" value="L1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=10;fontStyle=1;fontColor=#6c8ebf;" edge="1" parent="1" source="srv2-ens3f0" target="srv1-ens1f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="590" y="528" /><mxPoint x="590" y="188" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens2f0" target="srv2-ens3f1">
+        <mxCell id="e-l2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens2f0" target="srv2-ens3f1">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="570" y="313" /><mxPoint x="570" y="478" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens1f1" target="srv3-ens5f0">
+        <mxCell id="e-l3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens1f1" target="srv3-ens5f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="700" y="138" /><mxPoint x="700" y="1019" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens2f1" target="srv3-ens6f0">
+        <mxCell id="e-l4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens2f1" target="srv3-ens6f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="680" y="263" /><mxPoint x="680" y="943" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f0" target="srv3-ens7f0">
+        <mxCell id="e-l5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f0" target="srv3-ens7f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="630" y="603" /><mxPoint x="630" y="868" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f1" target="srv3-ens7f1">
+        <mxCell id="e-l6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f1" target="srv3-ens7f1">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="610" y="653" /><mxPoint x="610" y="818" /></Array>
           </mxGeometry>
@@ -260,104 +268,101 @@
         <mxCell id="title" value="Scenario: BC — boundary clock" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=16;fontStyle=1;" vertex="1" parent="1">
           <mxGeometry x="120" y="15" width="860" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="Example solver solution — GM: worker2.ens3f0, BC: worker nic1 (ens1f0 slave + ens1f1 master), slave1: worker3.ens5f0 (links L1, L3)" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="GM: worker2.ens3f0; BC: worker nic1; slave1: worker3.ens5f0 (L1, L3)" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
           <mxGeometry x="120" y="42" width="860" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="vm" value="netdevsim CI VM (kind workers = podman containers)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=8;spacingTop=2;fontSize=10;fontColor=#999999;" vertex="1" parent="1">
-          <mxGeometry x="100" y="70" width="650" height="1000" as="geometry" />
-        </mxCell>
         <mxCell id="srv1" value="&lt;b&gt;kind-netdevsim-worker&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;CLOCK UNDER TEST (BC) — test-bc-master1&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="80" width="290" height="270" as="geometry" />
+          <mxGeometry x="120" y="80" width="430" height="270" as="geometry" />
         </mxCell>
-        <mxCell id="srv1-nic1" value="nic1 (clk 1, 0000:1f:01)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="100" width="130" height="115" as="geometry" />
+        <mxCell id="srv1-nic1" value="nic1 (clk 1) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="100" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens1f1" value="&lt;b&gt;ens1f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;BC master port&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="srv1-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens1f0" value="&lt;b&gt;ens1f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;BC slave port&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv1-nic1">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv1-nic2" value="nic2 (clk 2, 0000:1f:02)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="225" width="130" height="115" as="geometry" />
+        <mxCell id="srv1-nic2" value="nic2 (clk 2)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="225" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens2f1" value="&lt;b&gt;ens2f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens2f0" value="&lt;b&gt;ens2f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic2">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2" value="&lt;b&gt;kind-netdevsim-worker2&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;GRANDMASTER — test-grandmaster&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="420" width="290" height="270" as="geometry" />
+          <mxGeometry x="120" y="420" width="430" height="270" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-nic1" value="nic1 (clk 3, 0000:1f:03)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="440" width="130" height="115" as="geometry" />
+        <mxCell id="srv2-nic1" value="nic1 (clk 3) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="440" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens3f1" value="&lt;b&gt;ens3f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens3f0" value="&lt;b&gt;ens3f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;GM port&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv2-nic1">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-nic2" value="nic2 (clk 4, 0000:1f:04)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="565" width="130" height="115" as="geometry" />
+        <mxCell id="srv2-nic2" value="nic2 (clk 4)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="565" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens4f0" value="&lt;b&gt;ens4f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens4f1" value="&lt;b&gt;ens4f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic2">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv3" value="&lt;b&gt;kind-netdevsim-worker3&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;DOWNSTREAM SLAVE — test-slave1&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="760" width="290" height="297" as="geometry" />
+          <mxGeometry x="120" y="760" width="430" height="297" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic3" value="nic3 (clk 7, 0000:1f:07)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="780" width="130" height="115" as="geometry" />
+        <mxCell id="srv3-nic3" value="nic3 (clk 7)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="780" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens7f1" value="&lt;b&gt;ens7f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic3">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens7f0" value="&lt;b&gt;ens7f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic3">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic2" value="nic2 (clk 6, 0000:1f:06)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="905" width="130" height="66" as="geometry" />
+        <mxCell id="srv3-nic2" value="nic2 (clk 6)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="905" width="140" height="66" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens6f0" value="&lt;b&gt;ens6f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic1" value="nic1 (clk 5, 0000:1f:05)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="981" width="130" height="66" as="geometry" />
+        <mxCell id="srv3-nic1" value="nic1 (clk 5)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="981" width="140" height="66" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens5f0" value="&lt;b&gt;ens5f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;OC slave (slave1)&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="srv3-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="e-l1" value="L1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=10;fontStyle=1;fontColor=#6c8ebf;" edge="1" parent="1" source="srv2-ens3f0" target="srv1-ens1f0">
+        <mxCell id="e-l1" value="L1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=10;fontStyle=1;fontColor=#6c8ebf;" edge="1" parent="1" source="srv2-ens3f0" target="srv1-ens1f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="590" y="528" /><mxPoint x="590" y="188" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens2f0" target="srv2-ens3f1">
+        <mxCell id="e-l2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens2f0" target="srv2-ens3f1">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="570" y="313" /><mxPoint x="570" y="478" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l3" value="L3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;fontStyle=1;fontColor=#82b366;" edge="1" parent="1" source="srv1-ens1f1" target="srv3-ens5f0">
+        <mxCell id="e-l3" value="L3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;fontStyle=1;fontColor=#82b366;" edge="1" parent="1" source="srv1-ens1f1" target="srv3-ens5f0">
           <mxGeometry x="0.25" relative="1" as="geometry">
             <Array as="points"><mxPoint x="700" y="138" /><mxPoint x="700" y="1019" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens2f1" target="srv3-ens6f0">
+        <mxCell id="e-l4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens2f1" target="srv3-ens6f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="680" y="263" /><mxPoint x="680" y="943" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f0" target="srv3-ens7f0">
+        <mxCell id="e-l5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f0" target="srv3-ens7f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="630" y="603" /><mxPoint x="630" y="868" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f1" target="srv3-ens7f1">
+        <mxCell id="e-l6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f1" target="srv3-ens7f1">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="610" y="653" /><mxPoint x="610" y="818" /></Array>
           </mxGeometry>
@@ -376,104 +381,101 @@
         <mxCell id="title" value="Scenario: DualNICBC — dual NIC boundary clock" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=16;fontStyle=1;" vertex="1" parent="1">
           <mxGeometry x="120" y="15" width="860" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="Example solver solution — GM: worker2 nic1 (ens3f0 + ens3f1), BC1: worker nic1, BC2: worker nic2, slaves: worker3 (links L1–L4)" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="GM: worker2 nic1 (ens3f0+ens3f1); BCs: worker nic1/nic2; slaves: worker3 (L1–L4)" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
           <mxGeometry x="120" y="42" width="860" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="vm" value="netdevsim CI VM (kind workers = podman containers)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=8;spacingTop=2;fontSize=10;fontColor=#999999;" vertex="1" parent="1">
-          <mxGeometry x="100" y="70" width="650" height="1000" as="geometry" />
+        <mxCell id="srv1" value='&lt;b&gt;kind-netdevsim-worker&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:10px" color="#666666"&gt;CLOCK UNDER TEST — test-bc-master1/2&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="80" width="430" height="270" as="geometry" />
         </mxCell>
-        <mxCell id="srv1" value="&lt;b&gt;kind-netdevsim-worker&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;CLOCK UNDER TEST (Dual NIC BC) — test-bc-master1 + test-bc-master2&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="80" width="290" height="270" as="geometry" />
-        </mxCell>
-        <mxCell id="srv1-nic1" value="nic1 (clk 1, 0000:1f:01)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="100" width="130" height="115" as="geometry" />
+        <mxCell id="srv1-nic1" value="nic1 (clk 1) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="100" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens1f1" value="&lt;b&gt;ens1f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;BC1 master port&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="srv1-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens1f0" value="&lt;b&gt;ens1f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;BC1 slave port&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv1-nic1">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv1-nic2" value="nic2 (clk 2, 0000:1f:02)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="225" width="130" height="115" as="geometry" />
+        <mxCell id="srv1-nic2" value="nic2 (clk 2)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="225" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens2f1" value="&lt;b&gt;ens2f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;BC2 master port&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" vertex="1" parent="srv1-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens2f0" value="&lt;b&gt;ens2f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;BC2 slave port&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;" vertex="1" parent="srv1-nic2">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2" value="&lt;b&gt;kind-netdevsim-worker2&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;GRANDMASTER (2-port) — test-grandmaster&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="420" width="290" height="270" as="geometry" />
+          <mxGeometry x="120" y="420" width="430" height="270" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-nic1" value="nic1 (clk 3, 0000:1f:03)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="440" width="130" height="115" as="geometry" />
+        <mxCell id="srv2-nic1" value="nic1 (clk 3) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="440" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens3f1" value="&lt;b&gt;ens3f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;GM port 2&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;" vertex="1" parent="srv2-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens3f0" value="&lt;b&gt;ens3f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;GM port 1&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv2-nic1">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-nic2" value="nic2 (clk 4, 0000:1f:04)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="565" width="130" height="115" as="geometry" />
+        <mxCell id="srv2-nic2" value="nic2 (clk 4)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="565" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens4f0" value="&lt;b&gt;ens4f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens4f1" value="&lt;b&gt;ens4f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic2">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3" value="&lt;b&gt;kind-netdevsim-worker3&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;DOWNSTREAM SLAVES — test-slave1 + test-slave2&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="760" width="290" height="297" as="geometry" />
+        <mxCell id="srv3" value='&lt;b&gt;kind-netdevsim-worker3&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:10px" color="#666666"&gt;DOWNSTREAM SLAVES — test-slave1/2&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="760" width="430" height="297" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic3" value="nic3 (clk 7, 0000:1f:07)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="780" width="130" height="115" as="geometry" />
+        <mxCell id="srv3-nic3" value="nic3 (clk 7)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="780" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens7f1" value="&lt;b&gt;ens7f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic3">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens7f0" value="&lt;b&gt;ens7f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic3">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic2" value="nic2 (clk 6, 0000:1f:06)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="905" width="130" height="66" as="geometry" />
+        <mxCell id="srv3-nic2" value="nic2 (clk 6)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="905" width="140" height="66" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens6f0" value="&lt;b&gt;ens6f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;OC slave (slave2)&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" vertex="1" parent="srv3-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic1" value="nic1 (clk 5, 0000:1f:05)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="981" width="130" height="66" as="geometry" />
+        <mxCell id="srv3-nic1" value="nic1 (clk 5)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="981" width="140" height="66" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens5f0" value="&lt;b&gt;ens5f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;OC slave (slave1)&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="srv3-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="e-l1" value="L1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=10;fontStyle=1;fontColor=#6c8ebf;" edge="1" parent="1" source="srv2-ens3f0" target="srv1-ens1f0">
+        <mxCell id="e-l1" value="L1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=10;fontStyle=1;fontColor=#6c8ebf;" edge="1" parent="1" source="srv2-ens3f0" target="srv1-ens1f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="590" y="528" /><mxPoint x="590" y="188" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l2" value="L2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;fontStyle=1;fontColor=#d79b00;" edge="1" parent="1" source="srv2-ens3f1" target="srv1-ens2f0">
+        <mxCell id="e-l2" value="L2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;fontStyle=1;fontColor=#d79b00;" edge="1" parent="1" source="srv2-ens3f1" target="srv1-ens2f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="570" y="478" /><mxPoint x="570" y="313" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l3" value="L3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;fontStyle=1;fontColor=#82b366;" edge="1" parent="1" source="srv1-ens1f1" target="srv3-ens5f0">
+        <mxCell id="e-l3" value="L3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;fontStyle=1;fontColor=#82b366;" edge="1" parent="1" source="srv1-ens1f1" target="srv3-ens5f0">
           <mxGeometry x="0.25" relative="1" as="geometry">
             <Array as="points"><mxPoint x="700" y="138" /><mxPoint x="700" y="1019" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l4" value="L4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=10;fontStyle=1;fontColor=#9673a6;" edge="1" parent="1" source="srv1-ens2f1" target="srv3-ens6f0">
+        <mxCell id="e-l4" value="L4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=10;fontStyle=1;fontColor=#9673a6;" edge="1" parent="1" source="srv1-ens2f1" target="srv3-ens6f0">
           <mxGeometry x="-0.25" relative="1" as="geometry">
             <Array as="points"><mxPoint x="680" y="263" /><mxPoint x="680" y="943" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f0" target="srv3-ens7f0">
+        <mxCell id="e-l5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f0" target="srv3-ens7f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="630" y="603" /><mxPoint x="630" y="868" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f1" target="srv3-ens7f1">
+        <mxCell id="e-l6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f1" target="srv3-ens7f1">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="610" y="653" /><mxPoint x="610" y="818" /></Array>
           </mxGeometry>
@@ -492,104 +494,101 @@
         <mxCell id="title" value="Scenario: DualNICBCHA — dual NIC boundary clock with phc2sys HA" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=16;fontStyle=1;" vertex="1" parent="1">
           <mxGeometry x="120" y="15" width="860" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="Same port placement as DualNICBC (links L1–L4) plus a third PtpConfig holding only the phc2sys HA profile" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="Same placement as DualNICBC (L1–L4) plus a phc2sys-only HA PtpConfig" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
           <mxGeometry x="120" y="42" width="860" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="vm" value="netdevsim CI VM (kind workers = podman containers)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=8;spacingTop=2;fontSize=10;fontColor=#999999;" vertex="1" parent="1">
-          <mxGeometry x="100" y="70" width="650" height="1000" as="geometry" />
+        <mxCell id="srv1" value='&lt;b&gt;kind-netdevsim-worker&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:10px" color="#666666"&gt;CLOCK UNDER TEST — test-bc-master1/2 + HA&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="80" width="430" height="270" as="geometry" />
         </mxCell>
-        <mxCell id="srv1" value="&lt;b&gt;kind-netdevsim-worker&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;CLOCK UNDER TEST (Dual NIC BC HA) — test-bc-master1 + test-bc-master2 + HA phc2sys&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="80" width="290" height="270" as="geometry" />
-        </mxCell>
-        <mxCell id="srv1-nic1" value="nic1 (clk 1, 0000:1f:01)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="100" width="130" height="115" as="geometry" />
+        <mxCell id="srv1-nic1" value="nic1 (clk 1) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="100" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens1f1" value="&lt;b&gt;ens1f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;BC1 master port&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="srv1-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens1f0" value="&lt;b&gt;ens1f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;BC1 slave port&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv1-nic1">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv1-nic2" value="nic2 (clk 2, 0000:1f:02)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="225" width="130" height="115" as="geometry" />
+        <mxCell id="srv1-nic2" value="nic2 (clk 2)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="225" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens2f1" value="&lt;b&gt;ens2f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;BC2 master port&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" vertex="1" parent="srv1-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens2f0" value="&lt;b&gt;ens2f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;BC2 slave port&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;" vertex="1" parent="srv1-nic2">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2" value="&lt;b&gt;kind-netdevsim-worker2&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;GRANDMASTER (2-port) — test-grandmaster&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="420" width="290" height="270" as="geometry" />
+          <mxGeometry x="120" y="420" width="430" height="270" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-nic1" value="nic1 (clk 3, 0000:1f:03)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="440" width="130" height="115" as="geometry" />
+        <mxCell id="srv2-nic1" value="nic1 (clk 3) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="440" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens3f1" value="&lt;b&gt;ens3f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;GM port 2&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;" vertex="1" parent="srv2-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens3f0" value="&lt;b&gt;ens3f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;GM port 1&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv2-nic1">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-nic2" value="nic2 (clk 4, 0000:1f:04)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="565" width="130" height="115" as="geometry" />
+        <mxCell id="srv2-nic2" value="nic2 (clk 4)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="565" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens4f0" value="&lt;b&gt;ens4f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens4f1" value="&lt;b&gt;ens4f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic2">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3" value="&lt;b&gt;kind-netdevsim-worker3&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;DOWNSTREAM SLAVES — test-slave1 + test-slave2&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="760" width="290" height="297" as="geometry" />
+        <mxCell id="srv3" value='&lt;b&gt;kind-netdevsim-worker3&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:10px" color="#666666"&gt;DOWNSTREAM SLAVES — test-slave1/2&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="760" width="430" height="297" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic3" value="nic3 (clk 7, 0000:1f:07)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="780" width="130" height="115" as="geometry" />
+        <mxCell id="srv3-nic3" value="nic3 (clk 7)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="780" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens7f1" value="&lt;b&gt;ens7f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic3">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens7f0" value="&lt;b&gt;ens7f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic3">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic2" value="nic2 (clk 6, 0000:1f:06)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="905" width="130" height="66" as="geometry" />
+        <mxCell id="srv3-nic2" value="nic2 (clk 6)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="905" width="140" height="66" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens6f0" value="&lt;b&gt;ens6f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;OC slave (slave2)&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" vertex="1" parent="srv3-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic1" value="nic1 (clk 5, 0000:1f:05)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="981" width="130" height="66" as="geometry" />
+        <mxCell id="srv3-nic1" value="nic1 (clk 5)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="981" width="140" height="66" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens5f0" value="&lt;b&gt;ens5f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;OC slave (slave1)&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="srv3-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="e-l1" value="L1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=10;fontStyle=1;fontColor=#6c8ebf;" edge="1" parent="1" source="srv2-ens3f0" target="srv1-ens1f0">
+        <mxCell id="e-l1" value="L1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=10;fontStyle=1;fontColor=#6c8ebf;" edge="1" parent="1" source="srv2-ens3f0" target="srv1-ens1f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="590" y="528" /><mxPoint x="590" y="188" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l2" value="L2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;fontStyle=1;fontColor=#d79b00;" edge="1" parent="1" source="srv2-ens3f1" target="srv1-ens2f0">
+        <mxCell id="e-l2" value="L2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=10;fontStyle=1;fontColor=#d79b00;" edge="1" parent="1" source="srv2-ens3f1" target="srv1-ens2f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="570" y="478" /><mxPoint x="570" y="313" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l3" value="L3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;fontStyle=1;fontColor=#82b366;" edge="1" parent="1" source="srv1-ens1f1" target="srv3-ens5f0">
+        <mxCell id="e-l3" value="L3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;fontStyle=1;fontColor=#82b366;" edge="1" parent="1" source="srv1-ens1f1" target="srv3-ens5f0">
           <mxGeometry x="0.25" relative="1" as="geometry">
             <Array as="points"><mxPoint x="700" y="138" /><mxPoint x="700" y="1019" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l4" value="L4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=10;fontStyle=1;fontColor=#9673a6;" edge="1" parent="1" source="srv1-ens2f1" target="srv3-ens6f0">
+        <mxCell id="e-l4" value="L4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=10;fontStyle=1;fontColor=#9673a6;" edge="1" parent="1" source="srv1-ens2f1" target="srv3-ens6f0">
           <mxGeometry x="-0.25" relative="1" as="geometry">
             <Array as="points"><mxPoint x="680" y="263" /><mxPoint x="680" y="943" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f0" target="srv3-ens7f0">
+        <mxCell id="e-l5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f0" target="srv3-ens7f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="630" y="603" /><mxPoint x="630" y="868" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f1" target="srv3-ens7f1">
+        <mxCell id="e-l6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f1" target="srv3-ens7f1">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="610" y="653" /><mxPoint x="610" y="818" /></Array>
           </mxGeometry>
@@ -616,104 +615,101 @@
         <mxCell id="title" value="Scenario: DualFollower — dual follower clock" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=16;fontStyle=1;" vertex="1" parent="1">
           <mxGeometry x="120" y="15" width="860" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="Example solver solution — GM: worker2 nic2 (ens4f0 + ens4f1), follower: worker3 nic3 (ens7f0 + ens7f1) (links L5, L6)" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="GM: worker2 nic2 (ens4f0+ens4f1); follower: worker3 nic3 (ens7f0+ens7f1) (L5, L6)" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
           <mxGeometry x="120" y="42" width="860" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="vm" value="netdevsim CI VM (kind workers = podman containers)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=8;spacingTop=2;fontSize=10;fontColor=#999999;" vertex="1" parent="1">
-          <mxGeometry x="100" y="70" width="650" height="1000" as="geometry" />
-        </mxCell>
         <mxCell id="srv1" value="&lt;b&gt;kind-netdevsim-worker&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;no ptpconfig in this scenario&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="80" width="290" height="270" as="geometry" />
+          <mxGeometry x="120" y="80" width="430" height="270" as="geometry" />
         </mxCell>
-        <mxCell id="srv1-nic1" value="nic1 (clk 1, 0000:1f:01)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="100" width="130" height="115" as="geometry" />
+        <mxCell id="srv1-nic1" value="nic1 (clk 1) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="100" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens1f1" value="&lt;b&gt;ens1f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens1f0" value="&lt;b&gt;ens1f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic1">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv1-nic2" value="nic2 (clk 2, 0000:1f:02)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="225" width="130" height="115" as="geometry" />
+        <mxCell id="srv1-nic2" value="nic2 (clk 2)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="225" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens2f1" value="&lt;b&gt;ens2f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens2f0" value="&lt;b&gt;ens2f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic2">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2" value="&lt;b&gt;kind-netdevsim-worker2&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;GRANDMASTER (2-port) — test-grandmaster&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="420" width="290" height="270" as="geometry" />
+          <mxGeometry x="120" y="420" width="430" height="270" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-nic1" value="nic1 (clk 3, 0000:1f:03)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="440" width="130" height="115" as="geometry" />
+        <mxCell id="srv2-nic1" value="nic1 (clk 3) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="440" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens3f1" value="&lt;b&gt;ens3f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens3f0" value="&lt;b&gt;ens3f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic1">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-nic2" value="nic2 (clk 4, 0000:1f:04)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="565" width="130" height="115" as="geometry" />
+        <mxCell id="srv2-nic2" value="nic2 (clk 4)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="565" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens4f0" value="&lt;b&gt;ens4f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;GM port 1&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="srv2-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens4f1" value="&lt;b&gt;ens4f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;GM port 2&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;" vertex="1" parent="srv2-nic2">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3" value="&lt;b&gt;kind-netdevsim-worker3&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;CLOCK UNDER TEST (Dual Follower) — test-slave1&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="760" width="290" height="297" as="geometry" />
+        <mxCell id="srv3" value='&lt;b&gt;kind-netdevsim-worker3&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:10px" color="#666666"&gt;CLOCK UNDER TEST — test-slave1&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="760" width="430" height="297" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic3" value="nic3 (clk 7, 0000:1f:07)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="780" width="130" height="115" as="geometry" />
+        <mxCell id="srv3-nic3" value="nic3 (clk 7)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="780" width="140" height="115" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens7f1" value="&lt;b&gt;ens7f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;follower port 1&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;" vertex="1" parent="srv3-nic3">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens7f0" value="&lt;b&gt;ens7f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;follower port 0&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="srv3-nic3">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic2" value="nic2 (clk 6, 0000:1f:06)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="905" width="130" height="66" as="geometry" />
+        <mxCell id="srv3-nic2" value="nic2 (clk 6)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="905" width="140" height="66" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens6f0" value="&lt;b&gt;ens6f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic1" value="nic1 (clk 5, 0000:1f:05)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="981" width="130" height="66" as="geometry" />
+        <mxCell id="srv3-nic1" value="nic1 (clk 5)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="981" width="140" height="66" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens5f0" value="&lt;b&gt;ens5f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="e-l1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens1f0" target="srv2-ens3f0">
+        <mxCell id="e-l1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens1f0" target="srv2-ens3f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="590" y="188" /><mxPoint x="590" y="528" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens2f0" target="srv2-ens3f1">
+        <mxCell id="e-l2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens2f0" target="srv2-ens3f1">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="570" y="313" /><mxPoint x="570" y="478" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens1f1" target="srv3-ens5f0">
+        <mxCell id="e-l3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens1f1" target="srv3-ens5f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="700" y="138" /><mxPoint x="700" y="1019" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens2f1" target="srv3-ens6f0">
+        <mxCell id="e-l4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens2f1" target="srv3-ens6f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="680" y="263" /><mxPoint x="680" y="943" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l5" value="L5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;fontStyle=1;fontColor=#d6b656;" edge="1" parent="1" source="srv2-ens4f0" target="srv3-ens7f0">
+        <mxCell id="e-l5" value="L5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;fontStyle=1;fontColor=#d6b656;" edge="1" parent="1" source="srv2-ens4f0" target="srv3-ens7f0">
           <mxGeometry x="-0.25" relative="1" as="geometry">
             <Array as="points"><mxPoint x="630" y="603" /><mxPoint x="630" y="868" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l6" value="L6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=10;fontStyle=1;fontColor=#b85450;" edge="1" parent="1" source="srv2-ens4f1" target="srv3-ens7f1">
+        <mxCell id="e-l6" value="L6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=10;fontStyle=1;fontColor=#b85450;" edge="1" parent="1" source="srv2-ens4f1" target="srv3-ens7f1">
           <mxGeometry x="0.25" relative="1" as="geometry">
             <Array as="points"><mxPoint x="610" y="653" /><mxPoint x="610" y="818" /></Array>
           </mxGeometry>
@@ -732,191 +728,203 @@
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="title" value="Scenario: TGM — telecom grandmaster (T-GM / WPC)" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=16;fontStyle=1;" vertex="1" parent="1">
+        <mxCell id="title" value="Scenario: TGM — telecom grandmaster (T-GM / WPC) on netdevsim" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=16;fontStyle=1;" vertex="1" parent="1">
           <mxGeometry x="120" y="15" width="860" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="Illustrative role placement — T-GM CUT on a 2-port WPC+GNSS NIC (ens7f0 + ens7f1). Not resolvable in netdevsim CI." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="WPC T-GM (TGM): worker2.ens3f0/ens3f1 + GNSS; shared E810 id 001122.fffe.330201" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
           <mxGeometry x="120" y="42" width="860" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="banner" value="&lt;b&gt;Simulator:&lt;/b&gt; Kind/netdevsim cannot deploy TGM (no WPC NIC or GNSS). Bare-metal / WPC lab only." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#333333;fillColor=#f8cecc;strokeColor=#b85450;spacing=6;" vertex="1" parent="1">
+        <mxCell id="banner" value="&lt;b&gt;Simulator:&lt;/b&gt; deployed on Kind/netdevsim with wpc=1 + gnss-sim (worker2 WPC NIC)." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;spacing=6;" vertex="1" parent="1">
           <mxGeometry x="120" y="85" width="630" height="45" as="geometry" />
         </mxCell>
-        <mxCell id="vm" value="Illustrative topology (same layout language as netdevsim CI scenarios)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=8;spacingTop=2;fontSize=10;fontColor=#999999;" vertex="1" parent="1">
-          <mxGeometry x="100" y="140" width="650" height="930" as="geometry" />
-        </mxCell>
         <mxCell id="srv1" value="&lt;b&gt;kind-netdevsim-worker&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;no ptpconfig in this scenario&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="155" width="290" height="240" as="geometry" />
+          <mxGeometry x="120" y="155" width="430" height="240" as="geometry" />
         </mxCell>
-        <mxCell id="srv1-nic1" value="nic1 (clk 1)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="175" width="130" height="100" as="geometry" />
+        <mxCell id="srv1-nic1" value="nic1 (clk 1) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="175" width="140" height="100" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens1f1" value="&lt;b&gt;ens1f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens1f0" value="&lt;b&gt;ens1f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic1">
-          <mxGeometry x="5" y="58" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="58" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv1-nic2" value="nic2 (clk 2)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="285" width="130" height="100" as="geometry" />
+          <mxGeometry x="410" y="285" width="140" height="100" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens2f1" value="&lt;b&gt;ens2f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv1-ens2f0" value="&lt;b&gt;ens2f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic2">
-          <mxGeometry x="5" y="58" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="58" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv2" value="&lt;b&gt;kind-netdevsim-worker2&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;no ptpconfig in this scenario&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="430" width="290" height="240" as="geometry" />
+        <mxCell id="srv2" value='&lt;b&gt;kind-netdevsim-worker2&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:10px" color="#666666"&gt;CLOCK UNDER TEST (T-GM) — test-wpc-grandmaster&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="430" width="430" height="240" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-nic1" value="nic1 (clk 3)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="450" width="130" height="100" as="geometry" />
+        <mxCell id="srv2-nic1" value="nic1 (clk 3) · WPC+GNSS" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="450" width="140" height="100" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-ens3f1" value="&lt;b&gt;ens3f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+        <mxCell id="srv2-ens3f1" value='&lt;b&gt;ens3f1&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;T-GM port 2&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic1">
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-ens3f0" value="&lt;b&gt;ens3f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic1">
-          <mxGeometry x="5" y="58" width="120" height="40" as="geometry" />
+        <mxCell id="srv2-ens3f0" value='&lt;b&gt;ens3f0&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;T-GM port 1 · GNSS&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic1">
+          <mxGeometry x="20" y="58" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2-nic2" value="nic2 (clk 4)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="560" width="130" height="100" as="geometry" />
+          <mxGeometry x="410" y="560" width="140" height="100" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens4f0" value="&lt;b&gt;ens4f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv2-ens4f1" value="&lt;b&gt;ens4f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic2">
-          <mxGeometry x="5" y="58" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="58" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3" value="&lt;b&gt;kind-netdevsim-worker3&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;CLOCK UNDER TEST (T-GM) — test-wpc-grandmaster&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="710" width="290" height="340" as="geometry" />
+        <mxCell id="srv3" value='&lt;b&gt;kind-netdevsim-worker3&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:10px" color="#666666"&gt;no ptpconfig in this scenario&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="710" width="430" height="340" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic3" value="nic3 WPC+GNSS (clk 7)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#9673a6;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="735" width="130" height="160" as="geometry" />
+        <mxCell id="srv3-nic3" value="nic3 (clk 7)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="735" width="140" height="160" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-ens7f1" value="&lt;b&gt;ens7f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;T-GM port 2&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;" vertex="1" parent="srv3-nic3">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+        <mxCell id="srv3-ens7f1" value='&lt;b&gt;ens7f1&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;00:11:22:33:12:11&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontSize=11;" vertex="1" parent="srv3-nic3">
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-ens7f0" value="&lt;b&gt;ens7f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;T-GM port 1 · GNSS&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" vertex="1" parent="srv3-nic3">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+        <mxCell id="srv3-ens7f0" value='&lt;b&gt;ens7f0&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;00:11:22:33:10:09&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontSize=11;" vertex="1" parent="srv3-nic3">
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv3-nic2" value="nic2 (clk 6)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="910" width="130" height="66" as="geometry" />
+          <mxGeometry x="410" y="910" width="140" height="66" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens6f0" value="&lt;b&gt;ens6f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
         <mxCell id="srv3-nic1" value="nic1 (clk 5)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="986" width="130" height="66" as="geometry" />
+          <mxGeometry x="410" y="986" width="140" height="66" as="geometry" />
         </mxCell>
         <mxCell id="srv3-ens5f0" value="&lt;b&gt;ens5f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="e-l1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens3f0" target="srv1-ens1f0">
+        <mxCell id="e-l1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens3f0" target="srv1-ens1f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="590" y="528" /><mxPoint x="590" y="253" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f0" target="srv3-ens7f0">
+        <mxCell id="e-l5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f0" target="srv3-ens7f0">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="630" y="598" /><mxPoint x="630" y="843" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f1" target="srv3-ens7f1">
+        <mxCell id="e-l6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f1" target="srv3-ens7f1">
           <mxGeometry relative="1" as="geometry">
             <Array as="points"><mxPoint x="610" y="648" /><mxPoint x="610" y="793" /></Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="notes" value="&lt;b&gt;PtpConfigs&lt;/b&gt;&lt;br&gt;• test-wpc-grandmaster — worker3, ens7f0 + ens7f1 (same WPC NIC; GNSS → ts2phc → PHC)&lt;br&gt;&lt;br&gt;&lt;b&gt;Requirements&lt;/b&gt;&lt;br&gt;• Westport Channel (E810-XXVDA4T) NIC&lt;br&gt;• Connected GNSS on that NIC&lt;br&gt;• Two ports on the same NIC&lt;br&gt;&lt;br&gt;&lt;b&gt;Not in netdevsim CI&lt;/b&gt;&lt;br&gt;Solver needs StepIsWPCNic + HasGNSSDevice. Diagram shows role placement only.&lt;br&gt;&lt;br&gt;&lt;b&gt;ptpcimno lab&lt;/b&gt;&lt;br&gt;CUT on cnfdf31 NIC4 ens4* or cnfdf32 NIC6 ens7*." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacing=4;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="notes" value="&lt;b&gt;PtpConfigs&lt;/b&gt;&lt;br&gt;• test-wpc-grandmaster — worker2, ens3f0 + ens3f1 (same WPC NIC; GNSS → ts2phc → PHC)&lt;br&gt;• test-wpc-grandmaster announces from the WPC NIC clock identity 001122.fffe.330201&lt;br&gt;• worker3 has no role; its ports are peers on L3/L4/L5/L6/L7" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacing=4;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="770" y="140" width="310" height="520" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>
   </diagram>
-  <diagram id="ptp-test-scenario-tbc-794bb94e" name="scenario-tbc">
-    <mxGraphModel dx="1222" dy="819" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1100" pageHeight="1100" math="0" shadow="0">
+  <diagram id="ptp-test-scenario-tbc-794bb94e" name="scenario-tbc">    <mxGraphModel dx="1222" dy="819" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1100" pageHeight="980" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="title" value="Scenario: TBC — telecom boundary clock (T-BC / WPC)" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=16;fontStyle=1;" vertex="1" parent="1">
+        <mxCell id="title" value="T-BC on netdevsim — clock under test locked to a TGM on worker2" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=16;fontStyle=1;" vertex="1" parent="1">
           <mxGeometry x="120" y="15" width="860" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="Illustrative role placement — T-BC on a 3-port WPC NIC; local GM on another node’s WPC+GNSS (link L7). Not resolvable in netdevsim CI." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
-          <mxGeometry x="120" y="42" width="860" height="40" as="geometry" />
+        <mxCell id="subtitle" value="Same single topology as the T-GM modes; every link is a direct point-to-point netdevsim LAN" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="120" y="42" width="860" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="banner" value="&lt;b&gt;Simulator:&lt;/b&gt; Kind/netdevsim cannot deploy TBC (no WPC/GNSS; no 3-port WPC NIC). Bare-metal / WPC lab only." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#333333;fillColor=#f8cecc;strokeColor=#b85450;spacing=6;" vertex="1" parent="1">
-          <mxGeometry x="120" y="85" width="630" height="45" as="geometry" />
+        <mxCell id="srv1" value='&lt;b&gt;kind-netdevsim-worker&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:10px" color="#666666"&gt;CLOCK UNDER TEST (T-BC) — test-wpc-tbc&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;fontColor=#333333;strokeColor=#666666;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="80" width="430" height="330" as="geometry" />
         </mxCell>
-        <mxCell id="vm" value="Illustrative topology (same layout language as netdevsim CI scenarios)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=8;spacingTop=2;fontSize=10;fontColor=#999999;" vertex="1" parent="1">
-          <mxGeometry x="100" y="140" width="650" height="930" as="geometry" />
+        <mxCell id="srv1-nic1" value="nic1 (clk 1) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#82b366;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="410" y="100" width="140" height="165" as="geometry" />
         </mxCell>
-        <mxCell id="srv1" value="&lt;b&gt;kind-netdevsim-worker&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;LOCAL GRANDMASTER — test-grandmaster · WPC+GNSS&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="155" width="290" height="270" as="geometry" />
+        <mxCell id="srv1-ens1f0" value='&lt;b&gt;ens1f0&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;00:11:22:33:01:02&lt;/font&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;receiver · tbc-tr&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv1-nic1">
+          <mxGeometry x="20" y="18" width="120" height="44" as="geometry" />
         </mxCell>
-        <mxCell id="srv1-nic1" value="nic1 WPC+GNSS (clk 1)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#9673a6;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="175" width="130" height="160" as="geometry" />
+        <mxCell id="srv1-ens1f1" value='&lt;b&gt;ens1f1&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;00:11:22:33:05:06&lt;/font&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;wpc=1 · DPLL&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="srv1-nic1">
+          <mxGeometry x="20" y="66" width="120" height="44" as="geometry" />
         </mxCell>
-        <mxCell id="srv1-ens1f1" value="&lt;b&gt;ens1f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;GM sibling&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#9673a6;fontSize=11;" vertex="1" parent="srv1-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
-        </mxCell>
-        <mxCell id="srv1-ens1f0" value="&lt;b&gt;ens1f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;GM port · GNSS&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="srv1-nic1">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+        <mxCell id="srv1-ens1f2" value='&lt;b&gt;ens1f2&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;00:11:22:33:13:14&lt;/font&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;transmitter 2 · tbc-tt&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="srv1-nic1">
+          <mxGeometry x="20" y="118" width="120" height="44" as="geometry" />
         </mxCell>
         <mxCell id="srv1-nic2" value="nic2 (clk 2)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="350" width="130" height="70" as="geometry" />
+          <mxGeometry x="410" y="280" width="140" height="115" as="geometry" />
         </mxCell>
-        <mxCell id="srv1-ens2f0" value="&lt;b&gt;ens2f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+        <mxCell id="srv1-ens2f0" value='&lt;b&gt;ens2f0&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;00:11:22:33:03:04&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv1-nic2">
+          <mxGeometry x="20" y="18" width="120" height="44" as="geometry" />
         </mxCell>
-        <mxCell id="srv2" value="&lt;b&gt;kind-netdevsim-worker2&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;no ptpconfig in this scenario&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="460" width="290" height="200" as="geometry" />
+        <mxCell id="srv1-ens2f1" value='&lt;b&gt;ens2f1&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;00:11:22:33:07:08&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv1-nic2">
+          <mxGeometry x="20" y="68" width="120" height="44" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-nic1" value="nic1 (clk 3)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="480" width="130" height="100" as="geometry" />
+        <mxCell id="srv2" value='&lt;b&gt;kind-netdevsim-worker2&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:10px" color="#666666"&gt;WPC T-GM — test-wpc-grandmaster&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;fontColor=#333333;strokeColor=#666666;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="440" width="430" height="270" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-ens3f1" value="&lt;b&gt;ens3f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic1">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+        <mxCell id="srv2-nic1" value="nic1 (clk 3) · WPC+GNSS" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#82b366;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="410" y="460" width="140" height="165" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-ens3f0" value="&lt;b&gt;ens3f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic1">
-          <mxGeometry x="5" y="58" width="120" height="40" as="geometry" />
+        <mxCell id="srv2-ens3f0" value='&lt;b&gt;ens3f0&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;00:11:22:33:02:01&lt;/font&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;GM anchor · GNSS&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="srv2-nic1">
+          <mxGeometry x="20" y="18" width="120" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="srv2-ens3f1" value='&lt;b&gt;ens3f1&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;00:11:22:33:04:03&lt;/font&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;GM sibling&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="srv2-nic1">
+          <mxGeometry x="20" y="66" width="120" height="44" as="geometry" />
         </mxCell>
         <mxCell id="srv2-nic2" value="nic2 (clk 4)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="590" width="130" height="70" as="geometry" />
+          <mxGeometry x="410" y="640" width="140" height="66" as="geometry" />
         </mxCell>
-        <mxCell id="srv2-ens4f0" value="&lt;b&gt;ens4f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+        <mxCell id="srv2-ens4f0" value='&lt;b&gt;ens4f0&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;00:11:22:33:09:10&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv2-nic2">
+          <mxGeometry x="20" y="18" width="120" height="44" as="geometry" />
         </mxCell>
-        <mxCell id="srv3" value="&lt;b&gt;kind-netdevsim-worker3&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;CLOCK UNDER TEST (T-BC) — test-wpc-tbc · WPC (3 ports)&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="120" y="700" width="290" height="360" as="geometry" />
+        <mxCell id="srv3" value='&lt;b&gt;kind-netdevsim-worker3&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:10px" color="#666666"&gt;no ptpconfig in this scenario&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;fontColor=#333333;strokeColor=#666666;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="740" width="430" height="200" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic3" value="nic3 WPC (clk 7) — 3 ports" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#9673a6;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="725" width="130" height="210" as="geometry" />
+        <mxCell id="srv3-nic1" value="nic1 (clk 5)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="760" width="140" height="66" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-ens7f1" value="&lt;b&gt;ens7f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;T-BC transmitter 1&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;" vertex="1" parent="srv3-nic3">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
+        <mxCell id="srv3-ens5f0" value='&lt;b&gt;ens5f0&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;00:11:22:33:06:05&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv3-nic1">
+          <mxGeometry x="20" y="18" width="120" height="44" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-ens7f0" value="&lt;b&gt;ens7f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;T-BC receiver&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="srv3-nic3">
-          <mxGeometry x="5" y="68" width="120" height="40" as="geometry" />
+        <mxCell id="srv3-nic3" value="nic3 (clk 7) · 3 ports" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="836" width="140" height="66" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-ens7f2" value="&lt;b&gt;ens7f2&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;T-BC transmitter 2&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;" vertex="1" parent="srv3-nic3">
-          <mxGeometry x="5" y="118" width="120" height="40" as="geometry" />
+        <mxCell id="srv3-ens7f2" value='&lt;b&gt;ens7f2&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:9px"&gt;00:11:22:33:14:13&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv3-nic3">
+          <mxGeometry x="20" y="18" width="120" height="44" as="geometry" />
         </mxCell>
-        <mxCell id="srv3-nic2" value="nic2 (clk 6)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
-          <mxGeometry x="405" y="950" width="130" height="66" as="geometry" />
-        </mxCell>
-        <mxCell id="srv3-ens6f0" value="&lt;b&gt;ens6f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic2">
-          <mxGeometry x="5" y="18" width="120" height="40" as="geometry" />
-        </mxCell>
-        <mxCell id="e-l7" value="L7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#9673a6;strokeColor=#9673a6;fontSize=10;fontStyle=1;fontColor=#9673a6;" edge="1" parent="1" source="srv1-ens1f0" target="srv3-ens7f0">
+        <mxCell id="e-l1" value="L1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=none;endFill=0;strokeColor=#6c8ebf;fontSize=10;fontStyle=1;fontColor=#6c8ebf;" edge="1" parent="1" source="srv1-ens1f0" target="srv2-ens3f0">
           <mxGeometry relative="1" as="geometry">
-            <Array as="points"><mxPoint x="620" y="263" /><mxPoint x="620" y="813" /></Array>
+            <Array as="points">
+              <mxPoint x="600" y="140" />
+              <mxPoint x="600" y="480" />
+            </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-l1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens3f0" target="srv1-ens1f1">
+        <mxCell id="e-l2" value="L2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=none;endFill=0;strokeColor=#d79b00;fontSize=10;fontStyle=1;fontColor=#d79b00;" edge="1" parent="1" source="srv1-ens2f0" target="srv2-ens3f1">
           <mxGeometry relative="1" as="geometry">
-            <Array as="points"><mxPoint x="590" y="558" /><mxPoint x="590" y="213" /></Array>
+            <Array as="points">
+              <mxPoint x="620" y="320" />
+              <mxPoint x="620" y="528" />
+            </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="notes" value="&lt;b&gt;PtpConfigs&lt;/b&gt;&lt;br&gt;• test-wpc-tbc — worker3: ens7f0 (receiver / tbc-tr) + ens7f1 &amp; ens7f2 (transmitters / tbc-tt) + ts2phc / E810&lt;br&gt;• test-grandmaster — worker, ens1f0 (local GM on receiver LAN)&lt;br&gt;&lt;br&gt;&lt;b&gt;Requirements&lt;/b&gt;&lt;br&gt;• T-BC: WPC NIC with ≥3 ports (1 rx + 2 tx)&lt;br&gt;• Local GM: different node, same LAN as receiver; WPC+GNSS&lt;br&gt;• EXTERNAL_GM=true → TBCExtGM (no local GM)&lt;br&gt;&lt;br&gt;&lt;b&gt;Not in netdevsim CI&lt;/b&gt;&lt;br&gt;No WPC/GNSS; CI NICs also lack a true 3-port WPC. Diagram is role placement only.&lt;br&gt;&lt;br&gt;&lt;b&gt;ptpcimno lab&lt;/b&gt;&lt;br&gt;CUT cnfdf31 NIC4; GM cnfdf32 NIC6; needs L7 WPC↔WPC." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacing=4;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="770" y="140" width="310" height="520" as="geometry" />
+        <mxCell id="e-l3" value="L3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=none;endFill=0;strokeColor=#82b366;fontSize=10;fontStyle=1;fontColor=#82b366;" edge="1" parent="1" source="srv1-ens1f1" target="srv3-ens5f0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="660" y="188" />
+              <mxPoint x="660" y="800" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-l7" value="L7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=none;endFill=0;strokeColor=#0e8088;fontSize=10;fontStyle=1;fontColor=#0e8088;" edge="1" parent="1" source="srv1-ens1f2" target="srv3-ens7f2">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="680" y="240" />
+              <mxPoint x="680" y="876" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="legend" value='&lt;b&gt;Role placement (netdevsim CI)&lt;/b&gt;&lt;br&gt;&lt;b&gt;clock under test&lt;/b&gt;: worker nic1 — ens1f0 receiver (tbc-tr), ens1f1 DPLL, ens1f2 transmitter (tbc-tt); NIC identity 001122.fffe.330102&lt;br&gt;&lt;b&gt;TGM&lt;/b&gt;: worker2 nic1 — ens3f0 anchor + GNSS (gnss-sim), ens3f1 sibling; NIC identity 001122.fffe.330201&lt;br&gt;&lt;b&gt;Links&lt;/b&gt;: L1 receiver↔TGM, L2 worker nic2↔TGM sibling, L3 DPLL/transmitter 1, L7 transmitter 2&lt;br&gt;&lt;br&gt;&lt;font style="font-size:10px" color="#666666"&gt;All ports of a NIC share one PHC. Only the wpc=1 port carries the DPLL; GNSS is on the TGM anchor. Both WPC NICs are active at once because each DPLL/DSN is keyed by its own identity.&lt;/font&gt;' style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="770" y="100" width="310" height="360" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>
@@ -1429,4 +1437,230 @@
   </diagram>
   <diagram id="ptp-test-ptptestconfig-ee9f843d" name="ptptestconfig"><mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="827" math="0" shadow="0"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="Start" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="150" y="290.0" width="120" height="60" as="geometry"/></mxCell><mxCell id="3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;fillColor=#dae8fc;strokeColor=#6c8ebf;" edge="1" source="6" target="11" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell><mxCell id="4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.25;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="6" target="15" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell><mxCell id="5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.25;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;strokeColor=#000000;" edge="1" source="6" target="17" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell><mxCell id="6" value="Init" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="305" y="290.0" width="120" height="60" as="geometry"/></mxCell><mxCell id="7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" source="8" target="6" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell><mxCell id="8" value="Desired config" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry y="160" x="305" width="120" height="60" as="geometry"/></mxCell><mxCell id="9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;fillColor=#dae8fc;strokeColor=#6c8ebf;" edge="1" source="2" target="6" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="375" y="230.0" as="sourcePoint"/><mxPoint x="300" y="320.0" as="targetPoint"/></mxGeometry></mxCell><mxCell id="11" value="DiscoverySuccessful" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="770" y="290.0" width="120" height="60" as="geometry"/></mxCell><mxCell id="12" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" source="13" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="830" y="290.0" as="targetPoint"/></mxGeometry></mxCell><mxCell id="13" value="Discovered config" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry y="160" x="770" width="120" height="60" as="geometry"/></mxCell><mxCell id="14" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;fillColor=#d5e8d4;strokeColor=#000000;" edge="1" source="15" target="17" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell><mxCell id="15" value="PTP configuration" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry y="160" x="490" width="120" height="60" as="geometry"/></mxCell><mxCell id="16" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="17" target="13" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell><mxCell id="17" value="Discovery" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1"><mxGeometry y="160" x="650" width="80" height="60" as="geometry"/></mxCell><mxCell id="18" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" source="19" target="8" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell><mxCell id="19" value="Env variable" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="305" y="20.0" width="120" height="60" as="geometry"/></mxCell><mxCell id="20" value="Discovery" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1"><mxGeometry x="426" y="30.0" width="120" height="10" as="geometry"/></mxCell><mxCell id="21" value="OC" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="426" y="40.0" width="120" height="10" as="geometry"/></mxCell><mxCell id="22" value="BC" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="426" y="50.0" width="120" height="10" as="geometry"/></mxCell><mxCell id="23" value="Dual NIC BC" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="426" y="60.0" width="120" height="10" as="geometry"/></mxCell><mxCell id="24" value="OC" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="890" y="175.0" width="120" height="10" as="geometry"/></mxCell><mxCell id="25" value="BC" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="890" y="185.0" width="120" height="10" as="geometry"/></mxCell><mxCell id="26" value="Dual NIC BC" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="890" y="195.0" width="120" height="10" as="geometry"/></mxCell><mxCell id="27" value="OC" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="405" y="240.0" width="120" height="10" as="geometry"/></mxCell><mxCell id="28" value="BC" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="405" y="250.0" width="120" height="10" as="geometry"/></mxCell><mxCell id="29" value="Dual NIC BC" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1"><mxGeometry x="405" y="260.0" width="120" height="10" as="geometry"/></mxCell><mxCell id="30" value="Discovery" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1"><mxGeometry x="630" y="250.0" width="120" height="10" as="geometry"/></mxCell></root></mxGraphModel></diagram>
 <diagram id="ptp-test-test-suites-503e8523" name="test-suites"><mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="827" math="0" shadow="0"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="31" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.25;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="32" target="35" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell><mxCell id="32" value="Serial test suite" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="209" y="40.0" width="120" height="60" as="geometry"/></mxCell><mxCell id="33" value="Parallell test suite" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="209" y="150.0" width="120" height="130" as="geometry"/></mxCell><mxCell id="34" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="35" target="37" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell><mxCell id="35" value="test case 1" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="404" y="40.0" width="70" height="30" as="geometry"/></mxCell><mxCell id="36" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;" edge="1" source="37" target="39" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell><mxCell id="37" value="test case 2" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="509" y="40.0" width="70" height="30" as="geometry"/></mxCell><mxCell id="38" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="39" target="41" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell><mxCell id="39" value="test case 3" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="609" y="40.0" width="70" height="30" as="geometry"/></mxCell><mxCell id="40" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" source="41" target="33" parent="1"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="804" y="55.0"/><mxPoint x="804" y="120.0"/><mxPoint x="269" y="120.0"/></Array></mxGeometry></mxCell><mxCell id="41" value="test case4" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="714" y="40.0" width="70" height="30" as="geometry"/></mxCell><mxCell id="42" style="rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;" edge="1" source="43" target="52" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell><mxCell id="43" value="test case 1" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="379" y="150.0" width="70" height="30" as="geometry"/></mxCell><mxCell id="44" style="edgeStyle=none;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;" edge="1" source="45" target="52" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell><mxCell id="45" value="test case 2" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="379" y="200.0" width="70" height="30" as="geometry"/></mxCell><mxCell id="46" style="edgeStyle=none;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.75;entryDx=0;entryDy=0;" edge="1" source="47" target="52" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell><mxCell id="47" value="test case n" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="379" y="250.0" width="70" height="30" as="geometry"/></mxCell><mxCell id="48" value="" style="endArrow=classic;html=1;rounded=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;exitX=1.001;exitY=0.11;exitDx=0;exitDy=0;exitPerimeter=0;" edge="1" source="33" target="43" parent="1"><mxGeometry width="50" height="50" relative="1" as="geometry"><mxPoint x="329" y="170.0" as="sourcePoint"/><mxPoint x="379" y="120.0" as="targetPoint"/></mxGeometry></mxCell><mxCell id="49" value="" style="endArrow=classic;html=1;rounded=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" source="33" target="45" parent="1"><mxGeometry width="50" height="50" relative="1" as="geometry"><mxPoint x="339.12" y="174.30000000000018" as="sourcePoint"/><mxPoint x="389.0000000000001" y="175.0" as="targetPoint"/></mxGeometry></mxCell><mxCell id="50" value="" style="endArrow=classic;html=1;rounded=0;exitX=0.997;exitY=0.879;exitDx=0;exitDy=0;exitPerimeter=0;" edge="1" source="33" parent="1"><mxGeometry width="50" height="50" relative="1" as="geometry"><mxPoint x="329" y="260.0" as="sourcePoint"/><mxPoint x="379" y="265.0" as="targetPoint"/></mxGeometry></mxCell><mxCell id="51" value="" style="endArrow=none;dashed=1;html=1;dashPattern=1 3;strokeWidth=2;rounded=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;exitX=0.5;exitY=1;exitDx=0;exitDy=0;" edge="1" source="45" target="47" parent="1"><mxGeometry width="50" height="50" relative="1" as="geometry"><mxPoint x="399" y="160.0" as="sourcePoint"/><mxPoint x="449" y="110.0" as="targetPoint"/></mxGeometry></mxCell><mxCell id="52" value="Suite Completion" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1"><mxGeometry x="679" y="185.0" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram>
+<diagram id="ptp-test-scenario-tgmoc-6a221c4b" name="scenario-tgmoc">
+    <mxGraphModel dx="1222" dy="819" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1100" pageHeight="1100" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="Scenario: TGMOC — WPC T-GM + ordinary clock" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=16;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="120" y="15" width="860" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="WPC T-GM: worker2.ens3f0/3f1 (+GNSS); OC slave: worker.ens1f0 (L1)" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="120" y="42" width="860" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="srv1" value="&lt;b&gt;kind-netdevsim-worker&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;CLOCK UNDER TEST (OC) — test-slave1&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="80" width="430" height="270" as="geometry" />
+        </mxCell>
+        <mxCell id="srv1-nic1" value="nic1 (clk 1) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="100" width="140" height="115" as="geometry" />
+        </mxCell>
+        <mxCell id="srv1-ens1f1" value="&lt;b&gt;ens1f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic1">
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv1-ens1f0" value="&lt;b&gt;ens1f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;OC slave&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv1-nic1">
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv1-nic2" value="nic2 (clk 2)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="225" width="140" height="115" as="geometry" />
+        </mxCell>
+        <mxCell id="srv1-ens2f1" value="&lt;b&gt;ens2f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic2">
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv1-ens2f0" value="&lt;b&gt;ens2f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic2">
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv2" value='&lt;b&gt;kind-netdevsim-worker2&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:10px" color="#666666"&gt;WPC T-GM — test-wpc-grandmaster&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="420" width="430" height="270" as="geometry" />
+        </mxCell>
+        <mxCell id="srv2-nic1" value="nic1 (clk 3) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="440" width="140" height="115" as="geometry" />
+        </mxCell>
+        <mxCell id="srv2-ens3f1" value="&lt;b&gt;ens3f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic1">
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv2-ens3f0" value="&lt;b&gt;ens3f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;GM port&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv2-nic1">
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv2-nic2" value="nic2 (clk 4)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="565" width="140" height="115" as="geometry" />
+        </mxCell>
+        <mxCell id="srv2-ens4f0" value="&lt;b&gt;ens4f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic2">
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv2-ens4f1" value="&lt;b&gt;ens4f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic2">
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv3" value="&lt;b&gt;kind-netdevsim-worker3&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;no ptpconfig in this scenario&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="760" width="430" height="297" as="geometry" />
+        </mxCell>
+        <mxCell id="srv3-nic3" value="nic3 (clk 7)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="780" width="140" height="115" as="geometry" />
+        </mxCell>
+        <mxCell id="srv3-ens7f1" value="&lt;b&gt;ens7f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic3">
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv3-ens7f0" value="&lt;b&gt;ens7f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic3">
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv3-nic2" value="nic2 (clk 6)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="905" width="140" height="66" as="geometry" />
+        </mxCell>
+        <mxCell id="srv3-ens6f0" value="&lt;b&gt;ens6f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic2">
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv3-nic1" value="nic1 (clk 5)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="981" width="140" height="66" as="geometry" />
+        </mxCell>
+        <mxCell id="srv3-ens5f0" value="&lt;b&gt;ens5f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic1">
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="e-l1" value="L1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=10;fontStyle=1;fontColor=#6c8ebf;" edge="1" parent="1" source="srv2-ens3f0" target="srv1-ens1f0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="590" y="528" /><mxPoint x="590" y="188" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-l2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens2f0" target="srv2-ens3f1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="570" y="313" /><mxPoint x="570" y="478" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-l3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens1f1" target="srv3-ens5f0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="700" y="138" /><mxPoint x="700" y="1019" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-l4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens2f1" target="srv3-ens6f0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="680" y="263" /><mxPoint x="680" y="943" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-l5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f0" target="srv3-ens7f0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="630" y="603" /><mxPoint x="630" y="868" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-l6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f1" target="srv3-ens7f1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="610" y="653" /><mxPoint x="610" y="818" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="notes" value="&lt;b&gt;PtpConfigs&lt;/b&gt;&lt;br&gt;• test-grandmaster — worker2, ens3f0 (priority1 0, clockClass 6, masterOnly)&lt;br&gt;• test-slave1 — worker, ens1f0 (slaveOnly)&lt;br&gt;&lt;br&gt;GM phc2sys disciplines the NIC PHC from the system clock; the slave phc2sys disciplines the OS clock from its PHC.&lt;br&gt;&lt;br&gt;Gray ports and dashed gray links take no part in this scenario." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacing=4;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="770" y="100" width="310" height="380" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="ptp-test-scenario-tgmbc-5ed042aa" name="scenario-tgmbc">
+    <mxGraphModel dx="1222" dy="819" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1100" pageHeight="1100" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="Scenario: TGMBC — WPC T-GM + boundary clock" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;fontSize=16;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="120" y="15" width="860" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="WPC T-GM: worker2.ens3f0/3f1 (+GNSS); BC: worker nic1; OC: worker3.ens5f0 (L1, L3)" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;fontSize=11;fontColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="120" y="42" width="860" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="srv1" value="&lt;b&gt;kind-netdevsim-worker&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;CLOCK UNDER TEST (BC) — test-bc-master1&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="80" width="430" height="270" as="geometry" />
+        </mxCell>
+        <mxCell id="srv1-nic1" value="nic1 (clk 1) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="100" width="140" height="115" as="geometry" />
+        </mxCell>
+        <mxCell id="srv1-ens1f1" value="&lt;b&gt;ens1f1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;BC master port&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="srv1-nic1">
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv1-ens1f0" value="&lt;b&gt;ens1f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;BC slave port&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv1-nic1">
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv1-nic2" value="nic2 (clk 2)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="225" width="140" height="115" as="geometry" />
+        </mxCell>
+        <mxCell id="srv1-ens2f1" value="&lt;b&gt;ens2f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic2">
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv1-ens2f0" value="&lt;b&gt;ens2f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv1-nic2">
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv2" value='&lt;b&gt;kind-netdevsim-worker2&lt;/b&gt;&lt;br&gt;&lt;font style="font-size:10px" color="#666666"&gt;WPC T-GM — test-wpc-grandmaster&lt;/font&gt;' style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="420" width="430" height="270" as="geometry" />
+        </mxCell>
+        <mxCell id="srv2-nic1" value="nic1 (clk 3) · WPC NIC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="440" width="140" height="115" as="geometry" />
+        </mxCell>
+        <mxCell id="srv2-ens3f1" value="&lt;b&gt;ens3f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic1">
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv2-ens3f0" value="&lt;b&gt;ens3f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;GM port&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="srv2-nic1">
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv2-nic2" value="nic2 (clk 4)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="565" width="140" height="115" as="geometry" />
+        </mxCell>
+        <mxCell id="srv2-ens4f0" value="&lt;b&gt;ens4f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic2">
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv2-ens4f1" value="&lt;b&gt;ens4f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv2-nic2">
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv3" value="&lt;b&gt;kind-netdevsim-worker3&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot; color=&quot;#666666&quot;&gt;DOWNSTREAM SLAVE — test-slave1&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;verticalAlign=top;align=left;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="120" y="760" width="430" height="297" as="geometry" />
+        </mxCell>
+        <mxCell id="srv3-nic3" value="nic3 (clk 7)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="780" width="140" height="115" as="geometry" />
+        </mxCell>
+        <mxCell id="srv3-ens7f1" value="&lt;b&gt;ens7f1&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic3">
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv3-ens7f0" value="&lt;b&gt;ens7f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic3">
+          <mxGeometry x="20" y="68" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv3-nic2" value="nic2 (clk 6)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="905" width="140" height="66" as="geometry" />
+        </mxCell>
+        <mxCell id="srv3-ens6f0" value="&lt;b&gt;ens6f0&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#bbbbbb;fontColor=#999999;fontSize=11;" vertex="1" parent="srv3-nic2">
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="srv3-nic1" value="nic1 (clk 5)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;dashed=1;verticalAlign=top;align=left;spacingLeft=4;fontSize=9;fontColor=#888888;" vertex="1" parent="1">
+          <mxGeometry x="410" y="981" width="140" height="66" as="geometry" />
+        </mxCell>
+        <mxCell id="srv3-ens5f0" value="&lt;b&gt;ens5f0&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px&quot;&gt;OC slave (slave1)&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="srv3-nic1">
+          <mxGeometry x="20" y="18" width="120" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="e-l1" value="L1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=10;fontStyle=1;fontColor=#6c8ebf;" edge="1" parent="1" source="srv2-ens3f0" target="srv1-ens1f0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="590" y="528" /><mxPoint x="590" y="188" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-l2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens2f0" target="srv2-ens3f1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="570" y="313" /><mxPoint x="570" y="478" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-l3" value="L3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;jumpStyle=arc;strokeWidth=2;endArrow=block;endFill=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;fontStyle=1;fontColor=#82b366;" edge="1" parent="1" source="srv1-ens1f1" target="srv3-ens5f0">
+          <mxGeometry x="0.25" relative="1" as="geometry">
+            <Array as="points"><mxPoint x="700" y="138" /><mxPoint x="700" y="1019" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-l4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv1-ens2f1" target="srv3-ens6f0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="680" y="263" /><mxPoint x="680" y="943" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-l5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f0" target="srv3-ens7f0">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="630" y="603" /><mxPoint x="630" y="868" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e-l6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeWidth=1;endArrow=none;endFill=0;dashed=1;strokeColor=#cccccc;" edge="1" parent="1" source="srv2-ens4f1" target="srv3-ens7f1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points"><mxPoint x="610" y="653" /><mxPoint x="610" y="818" /></Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="notes" value="&lt;b&gt;PtpConfigs&lt;/b&gt;&lt;br&gt;• test-grandmaster — worker2, ens3f0&lt;br&gt;• test-bc-master1 — worker, ens1f0 (masterOnly 0) + ens1f1 (masterOnly 1), boundary_clock_jbod 1, phc2sys&lt;br&gt;• test-slave1 — worker3, ens5f0&lt;br&gt;&lt;br&gt;A single ptp4l instance on the BC node bridges both ports: it syncs on the slave port and serves time on the master port." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacing=4;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="770" y="100" width="310" height="380" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
 </mxfile>

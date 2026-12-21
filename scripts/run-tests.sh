@@ -304,10 +304,27 @@ is_telco_gm_mode() {
   esac
 }
 
+is_tbc_mode() {
+  case "${1,,}" in
+    tbc) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 modes_include_telco_gm() {
   local mode
   for mode in "${TEST_MODES[@]}"; do
     if is_telco_gm_mode "${mode}"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+modes_include_tbc() {
+  local mode
+  for mode in "${TEST_MODES[@]}"; do
+    if is_tbc_mode "${mode}"; then
       return 0
     fi
   done
@@ -339,7 +356,7 @@ is_kind_netdevsim_cluster() {
 }
 
 should_deploy_gnss_sim() {
-  if ! modes_include_telco_gm; then
+  if ! modes_include_telco_gm && ! modes_include_tbc; then
     return 1
   fi
   local mode="${GNSS_SIM_DEPLOY:-auto}"
@@ -360,9 +377,32 @@ should_deploy_gnss_sim() {
   esac
 }
 
+# A caller-supplied in-sync threshold is distinct from the 500 ns value
+# this script generates for the netdevsim T-BC. Mode switches must drop the
+# generated value without erasing the caller's.
+if [[ -n "${PTP_TBC_IN_SYNC_CONDITION_THRESHOLD_NS+x}" ]]; then
+  PTP_TBC_THRESHOLD_CALLER_SET=1
+  PTP_TBC_THRESHOLD_CALLER_VALUE="${PTP_TBC_IN_SYNC_CONDITION_THRESHOLD_NS}"
+else
+  PTP_TBC_THRESHOLD_CALLER_SET=0
+  PTP_TBC_THRESHOLD_CALLER_VALUE=
+fi
+
+restore_caller_tbc_threshold() {
+  if [[ "${PTP_TBC_THRESHOLD_CALLER_SET}" -eq 1 ]]; then
+    export PTP_TBC_IN_SYNC_CONDITION_THRESHOLD_NS="${PTP_TBC_THRESHOLD_CALLER_VALUE}"
+  else
+    unset PTP_TBC_IN_SYNC_CONDITION_THRESHOLD_NS
+  fi
+}
+
 # Export GNSS_SIM_* for the test framework for a T-GM mode run. Assumes the
 # pod was already deployed by deploy_gnss_sim.
 export_gnss_sim_env() {
+  # T-BC sets this list and the simulator threshold; never leak either into
+  # T-GM modes. Put back a threshold the caller set before this script ran.
+  unset GNSS_SIM_WPC_IFACES
+  restore_caller_tbc_threshold
   export GNSS_SIM_API_PORT="${GNSS_SIM_API_PORT:-9200}"
   export GNSS_SIM_API_HOST="$(cat /tmp/gnss-sim-api-host 2>/dev/null || echo localhost)"
 
@@ -376,12 +416,28 @@ export_gnss_sim_env() {
     # Must match gnss-sim --pty-links and the daemon's /var/run/ptp mount.
     export GNSS_SIM_NMEA_DEVICE="${GNSS_SIM_NMEA_DEVICE:-/var/run/ptp/ttyGNSS_TS2PHC}"
   fi
-  export GNSS_SIM_IFACE1="${GNSS_SIM_IFACE1:-ens1f0}"
-  export GNSS_SIM_IFACE2="${GNSS_SIM_IFACE2:-ens1f1}"
+  # Single topology: the WPC T-GM anchor/sibling are on worker2.
+  export GNSS_SIM_IFACE1="${GNSS_SIM_IFACE1:-ens3f0}"
+  export GNSS_SIM_IFACE2="${GNSS_SIM_IFACE2:-ens3f1}"
+}
+
+# T-BC uses the current WPC T-GM placement, now on worker2: the GM anchor is
+# ens3f0 and its sibling ens3f1. Mark the CUT's three WPC ports and the GM's
+# two ports for the solver; the GM's GNSS is the first /dev/gnss* (gnss0).
+export_tbc_gnss_sim_env() {
+  export_gnss_sim_env
+  export GNSS_SIM_IFACE1="ens3f0"
+  export GNSS_SIM_IFACE2="ens3f1"
+  export GNSS_SIM_WPC_IFACES="ens1f0,ens1f1,ens1f2,ens3f0,ens3f1"
+  # netdevsim's virtual link timestamps jitter by ~50-150 ns; the hardware
+  # 10 ns T-BC source qualification never qualifies. Relax it for the
+  # simulator only; hardware keeps the TBC profile default (10 ns).
+  export PTP_TBC_IN_SYNC_CONDITION_THRESHOLD_NS="${PTP_TBC_IN_SYNC_CONDITION_THRESHOLD_NS:-500}"
 }
 
 clear_gnss_sim_env() {
-  unset GNSS_SIM_API_HOST GNSS_SIM_NMEA_DEVICE GNSS_SIM_IFACE1 GNSS_SIM_IFACE2
+  unset GNSS_SIM_API_HOST GNSS_SIM_NMEA_DEVICE GNSS_SIM_IFACE1 GNSS_SIM_IFACE2 GNSS_SIM_WPC_IFACES
+  restore_caller_tbc_threshold
 }
 
 GNSS_SIM_DEPLOYED=0
@@ -392,7 +448,7 @@ if should_deploy_gnss_sim; then
 elif modes_include_telco_gm; then
   echo "Skipping gnss-sim deploy (GNSS_SIM_DEPLOY=${GNSS_SIM_DEPLOY:-auto}; Kind/netdevsim not detected — use GNSS_SIM_DEPLOY=on to force)"
 else
-  echo "Skipping gnss-sim deploy (no tgm/tgmoc/tgmbc in --mode)"
+  echo "Skipping gnss-sim deploy (no tgm/tgmoc/tgmbc/tbc in --mode)"
 fi
 
 overall_exit=0
@@ -400,8 +456,11 @@ for mode in "${TEST_MODES[@]}"; do
   if is_telco_gm_mode "${mode}" && [[ "${GNSS_SIM_DEPLOYED}" -eq 1 ]]; then
     echo "Exporting GNSS_SIM_* env for T-GM mode ${mode}"
     export_gnss_sim_env
+  elif is_tbc_mode "${mode}" && [[ "${GNSS_SIM_DEPLOYED}" -eq 1 ]]; then
+    echo "Exporting GNSS_SIM_* env for T-BC mode ${mode} (WPC T-GM on worker2)"
+    export_tbc_gnss_sim_env
   else
-    echo "Clearing GNSS_SIM_* env for mode ${mode} (T-GM only: tgm, tgmoc, tgmbc)"
+    echo "Clearing GNSS_SIM_* env for mode ${mode} (T-GM/T-BC only)"
     clear_gnss_sim_env
   fi
   mode_exit=0

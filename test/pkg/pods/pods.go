@@ -246,6 +246,34 @@ func CountPodLogMatchesSince(namespace string, podName string, containerName, re
 	return len(r.FindAllStringSubmatch(string(content), -1)), nil
 }
 
+// GetPodLogSnapshot reads the current pod log once. A zero since reads the
+// whole log. The snapshot is ordered, so a later line was written after an
+// earlier one.
+func GetPodLogSnapshot(namespace string, podName string, containerName string, since time.Time) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	opts := corev1.PodLogOptions{
+		Container: containerName,
+		Follow:    false,
+	}
+	if !since.IsZero() {
+		opts.SinceTime = &metav1.Time{Time: since}
+	}
+
+	stream, err := testclient.Client.CoreV1().Pods(namespace).GetLogs(podName, &opts).Stream(ctx)
+	if err != nil {
+		return "", fmt.Errorf("failed to open log snapshot for %s/%s container=%s: %w", namespace, podName, containerName, err)
+	}
+	defer stream.Close()
+
+	content, err := io.ReadAll(stream)
+	if err != nil {
+		return "", fmt.Errorf("failed to read log snapshot for %s/%s container=%s: %w", namespace, podName, containerName, err)
+	}
+	return string(content), nil
+}
+
 // returns last Regex match in the logs for a given pod
 func GetPodLogsRegexSince(namespace string, podName string, containerName, regex string, isLiteralText bool, timeout time.Duration, since time.Time) (matches [][]string, err error) {
 	const matchOnlyFullLines = `\s*^`
