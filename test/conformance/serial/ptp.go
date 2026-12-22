@@ -1214,6 +1214,12 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				if fullConfig.PtpModeDiscovered != testconfig.DualNICBoundaryClockHA {
 					Skip("Test only valid for Dual NIC Boundary Clocks with phc2sys HA configuration (DualNICBCHA)")
 				}
+				// openshift_ptp_ha_profile_status ships with PTP operator 5.2. Older
+				// daemons still run the failover, so keep the log-transition checks.
+				haProfileStatusSupported := ptpOperatorVersionAtLeast("5.2")
+				if !haProfileStatusSupported {
+					logrus.Info("openshift_ptp_ha_profile_status requires PTP operator 5.2+; skipping HA profile assertions")
+				}
 
 				By("Identifying which interface phc2sys is currently using")
 				primaryPtpConfig := (*ptpv1.PtpConfig)(fullConfig.DiscoveredClockUnderTestPtpConfig)
@@ -1266,14 +1272,16 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					Fail(fmt.Sprintf("Selected interface %s does not belong to the primary boundary clock config. Primary interfaces: %v", selectedInterface, primaryBCSlaveInterfaces))
 				}
 
-				By("Verifying ha_profile_status reports the primary profile ACTIVE and the secondary INACTIVE")
-				Eventually(func() error {
-					if err := metrics.CheckHAProfileStatus(primaryProfile, true, haNodeName); err != nil {
-						return err
-					}
-					return metrics.CheckHAProfileStatus(secondaryProfile, false, haNodeName)
-				}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
-					"primary HA profile must be ACTIVE and secondary INACTIVE while phc2sys uses the primary")
+				if haProfileStatusSupported {
+					By("Verifying ha_profile_status reports the primary profile ACTIVE and the secondary INACTIVE")
+					Eventually(func() error {
+						if err := metrics.CheckHAProfileStatus(primaryProfile, true, haNodeName); err != nil {
+							return err
+						}
+						return metrics.CheckHAProfileStatus(secondaryProfile, false, haNodeName)
+					}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
+						"primary HA profile must be ACTIVE and secondary INACTIVE while phc2sys uses the primary")
+				}
 
 				// Wait for some time to ensure the regex won't match the previous log entry
 				time.Sleep(2 * time.Second)
@@ -1305,14 +1313,16 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					Fail(fmt.Sprintf("Selected interface %s does not belong to the secondary boundary clock config. Secondary interfaces: %v", newSelectedInterface, secondaryBCSlaveInterfaces))
 				}
 
-				By("Verifying ha_profile_status flips to the secondary profile ACTIVE after failover")
-				Eventually(func() error {
-					if err := metrics.CheckHAProfileStatus(secondaryProfile, true, haNodeName); err != nil {
-						return err
-					}
-					return metrics.CheckHAProfileStatus(primaryProfile, false, haNodeName)
-				}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
-					"secondary HA profile must become ACTIVE and primary INACTIVE after failover")
+				if haProfileStatusSupported {
+					By("Verifying ha_profile_status flips to the secondary profile ACTIVE after failover")
+					Eventually(func() error {
+						if err := metrics.CheckHAProfileStatus(secondaryProfile, true, haNodeName); err != nil {
+							return err
+						}
+						return metrics.CheckHAProfileStatus(primaryProfile, false, haNodeName)
+					}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
+						"secondary HA profile must become ACTIVE and primary INACTIVE after failover")
+				}
 
 				time.Sleep(2 * time.Second)
 				ifUpTime := time.Now()
@@ -1343,14 +1353,16 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					Fail(fmt.Sprintf("Selected interface %s is not the original primary interface %s", selectedInterface, primaryInterface))
 				}
 
-				By("Verifying ha_profile_status returns to the primary profile ACTIVE after recovery")
-				Eventually(func() error {
-					if err := metrics.CheckHAProfileStatus(primaryProfile, true, haNodeName); err != nil {
-						return err
-					}
-					return metrics.CheckHAProfileStatus(secondaryProfile, false, haNodeName)
-				}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
-					"primary HA profile must be ACTIVE again and secondary INACTIVE after recovery")
+				if haProfileStatusSupported {
+					By("Verifying ha_profile_status returns to the primary profile ACTIVE after recovery")
+					Eventually(func() error {
+						if err := metrics.CheckHAProfileStatus(primaryProfile, true, haNodeName); err != nil {
+							return err
+						}
+						return metrics.CheckHAProfileStatus(secondaryProfile, false, haNodeName)
+					}, pkg.TimeoutIn3Minutes, 5*time.Second).Should(BeNil(),
+						"primary HA profile must be ACTIVE again and secondary INACTIVE after recovery")
+				}
 			})
 
 		})
@@ -1364,8 +1376,8 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 		// ptp4l won't promote itself to GM on sync loss and won't report clockClass
 		// 248. BeforeAll edits the config in place (gmCapable=1 + clockClass 248)
 		// and restores it via DeferCleanup.
-		Context("clockClass when locking PTP source on single NIC boundary clock", Ordered, ContinueOnFailure, func() {
-			const eventTimeout = pkg.TimeoutIn5Minutes
+		Context("clockClass when locking PTP source on single NIC boundary clock", Ordered, func() {
+			eventTimeout := pkg.EventTimeout()
 			freerun := ClockClassFreerun          // 248
 			locked := int(fbprotocol.ClockClass6) // 6
 			var (
@@ -1457,8 +1469,8 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 
 		// Dual-NIC boundary clock: after locking each PTP source, verify the
 		// clockClass via cloud events (node-level) and per-NIC via metrics.
-		Context("clockClass when locking PTP source on dual NIC boundary clock", Ordered, ContinueOnFailure, func() {
-			const eventTimeout = pkg.TimeoutIn5Minutes
+		Context("clockClass when locking PTP source on dual NIC boundary clock", Ordered, func() {
+			eventTimeout := pkg.EventTimeout()
 			freerun := ClockClassFreerun          // 248
 			locked := int(fbprotocol.ClockClass6) // 6
 			var (
@@ -1494,7 +1506,7 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				monitorCtx, cancelMonitor := context.WithCancel(context.Background())
 				DeferCleanup(cancelMonitor)
 				// Bound startup without expiring the stream during later test steps.
-				startupTimer := time.AfterFunc(eventTimeout, cancelMonitor)
+				startupTimer := time.AfterFunc(pkg.EventStartupTimeout(), cancelMonitor)
 				defer startupTimer.Stop()
 				evCtx = startBCClockClassEvents(monitorCtx, nodeName, false)
 				Expect(startupTimer.Stop()).To(BeTrue(), "event monitor setup exceeded %s", eventTimeout)
@@ -2762,6 +2774,11 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					fullConfig.PtpModeDiscovered != testconfig.DualNICBoundaryClock {
 					Skip("test only valid for BC and DualNICBC (not DualNICBCHA HA)")
 				}
+				// Reverse phc2sys FREERUN detection requires the 5.2 daemon and
+				// cloud-event-proxy; on 5.1 CLOCK_REALTIME stays LOCKED.
+				if !ptpOperatorVersionAtLeast("5.2") {
+					Skip("OsClockSyncState FREERUN on reverse phc2sys requires PTP operator 5.2+")
+				}
 				if !bcProfileHasNetworkDisciplinedOsClock((*ptpv1.PtpConfig)(fullConfig.DiscoveredClockUnderTestPtpConfig)) {
 					Skip("requires phc2sysOpts with -a -r for CLOCK_REALTIME reverse-sync; " +
 						"on Kind/netdevsim ensure VRT is present so run-tests.sh sets " +
@@ -2810,8 +2827,11 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				}, pkg.TimeoutIn5Minutes, pkg.Timeout10Seconds).Should(Succeed(),
 					"CLOCK_REALTIME must be LOCKED before outage")
 				if evCtx.available {
-					Expect(event.PushInitialEvent(string(ptpEvent.OsClockSyncStateChange), 30*time.Second)).To(Succeed())
+					Expect(event.PushLatestInitialEvent(string(ptpEvent.OsClockSyncStateChange), 30*time.Second)).To(Succeed())
 					waitForOsClockSyncState(evCtx.ch, ptpEvent.LOCKED, pkg.TimeoutIn3Minutes)
+					// Drop any FREERUN already queued before the outage so it cannot
+					// satisfy the post-outage wait.
+					drainOsClockSyncState(evCtx.ch)
 				}
 
 				By("Taking all BC slave interfaces down to force phc2sys reverse-sync")
@@ -2867,7 +2887,134 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				if fullConfig.PtpModeDiscovered != testconfig.TelcoGrandMasterClock {
 					Skip("ts2phc only runs in GM configuration")
 				}
+				// The GNSS source is reported through the event consumer. Deploy it
+				// when this spec runs in isolation so a missing fixture does not
+				// skip the restart verification; only an absent GNSS source should.
+				if !event.ConsumerExists() {
+					apiVersion := ptphelper.PtpEventEnabled()
+					if apiVersion == 0 {
+						Skip("PTP events are not enabled; cannot verify the GNSS event source")
+					}
+					nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
+					// Register cleanup before creation so a partial create (namespace
+					// created, pod not ready) is still removed.
+					DeferCleanup(func() {
+						_ = event.DeleteConsumerNamespace()
+					})
+					var createErr error
+					if apiVersion == 1 {
+						createErr = event.CreateConsumerAppWithSidecar(nodeName)
+					} else {
+						createErr = event.CreateConsumerApp(nodeName)
+					}
+					Expect(createErr).To(Succeed())
+					// v2 exposes a publisher health endpoint; v1 readiness is handled
+					// by the sidecar setup.
+					if apiVersion != 1 {
+						Expect(event.WaitForConsumerReady(nodeName)).To(Succeed())
+					}
+				}
+				gnssPresent, checkErr := event.ConsumerHasEvent(string(ptpEvent.GnssStateChange), pkg.Timeout10Seconds)
+				if checkErr != nil {
+					Fail(fmt.Sprintf("could not read consumer logs to verify the GNSS event source: %v", checkErr))
+				}
+				if !gnssPresent {
+					Skip("GNSS event source is not available")
+				}
 				verifyProcessRestartNoSocketErrors(fullConfig, "ts2phc")
+			})
+
+			// Deleting the GM PtpConfig stops ts2phc on purpose, so it must not
+			// raise the restart count. Deleting and re-applying the config must
+			// keep the count unchanged. Runs on hardware T-GM and on netdevsim.
+			It("GM PtpConfig delete and re-apply preserves the ts2phc process restart count", func() {
+				if fullConfig.PtpModeDiscovered != testconfig.TelcoGrandMasterClock {
+					Skip("test valid only for standalone TGM config")
+				}
+
+				daemonPod := refreshDaemonPod(fullConfig.DiscoveredClockUnderTestPod)
+				daemonPodUID := string(daemonPod.UID)
+				daemonContainerID := ptptesthelper.PtpContainerID(daemonPod)
+
+				By("Capturing the live ts2phc tuple and its restart count")
+				baseline := ptptesthelper.CaptureProcessRestartBaselines(fullConfig, "ts2phc")
+
+				if ptptesthelper.RestartCountsAllZero(baseline) {
+					// Seed a nonzero count so a counter wiped and re-created by
+					// the reload (which would restart at 0) cannot pass the
+					// checks below. No ordering with the SIGTERM specs above
+					// is assumed.
+					By("Seeding a nonzero ts2phc restart count with one SIGTERM recovery")
+					ptptesthelper.TerminateProcess(daemonPod, "ts2phc")
+					ptptesthelper.WaitProcessRestartRecovery(daemonPod, baseline, 60*time.Second)
+					for i := range baseline {
+						baseline[i].Restarts++
+					}
+				}
+
+				if !ptphelper.UseGnssSimulation() {
+					By("Waiting for ts2phc to lock before deleting its config")
+					// The seed restart or a preceding spec can leave ts2phc briefly in Free-Run.
+					waitForClockStateForProcess(fullConfig, "ts2phc", "1", "")
+				}
+
+				Expect(fullConfig.DiscoveredGrandMasterPtpConfig).NotTo(BeNil(),
+					"DiscoveredGrandMasterPtpConfig must not be nil")
+				gmConfigName := fullConfig.DiscoveredGrandMasterPtpConfig.Name
+				savedGMConfig, getErr := client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Get(
+					context.Background(), gmConfigName, metav1.GetOptions{})
+				Expect(getErr).NotTo(HaveOccurred())
+
+				DeferCleanup(func() {
+					By("Ensuring GM PtpConfig is restored after test")
+					Expect(restorePtpConfig(savedGMConfig)).To(Succeed())
+				})
+
+				By(fmt.Sprintf("Deleting GM PtpConfig %s", gmConfigName))
+				err := client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Delete(
+					context.Background(), gmConfigName, metav1.DeleteOptions{})
+				Expect(err).NotTo(HaveOccurred())
+
+				By("Waiting for the daemon to apply the GM config deletion before checking the counter")
+				var stopped ptptesthelper.ProcessMetricsSnapshot
+				Eventually(func() error {
+					snapshot, err := ptptesthelper.ScrapeProcessMetricsAfterGMRemoval(daemonPod)
+					if err != nil {
+						return err
+					}
+					if err := ptptesthelper.CheckProcessesNotUp(baseline, snapshot); err != nil {
+						return err
+					}
+					stopped = snapshot
+					return nil
+				}, pkg.TimeoutIn5Minutes, 2*time.Second).Should(Succeed(),
+					"daemon did not finish applying the GM PtpConfig deletion")
+				Expect(ptptesthelper.CheckProcessRestartCounts(baseline, stopped, 0)).To(Succeed(),
+					"ts2phc restart count was not retained unchanged after GM PtpConfig deletion")
+
+				By("Re-applying the same GM PtpConfig")
+				Expect(restorePtpConfig(savedGMConfig)).To(Succeed())
+
+				By("Waiting for ts2phc to stay UP with an unchanged counter across three scrapes")
+				Eventually(func() error {
+					snapshot, err := ptptesthelper.ScrapeProcessMetrics(daemonPod)
+					if err != nil {
+						return err
+					}
+					if err := ptptesthelper.CheckProcessRestartCounts(baseline, snapshot, 0); err != nil {
+						return StopTrying("ts2phc restart count changed across the GM PtpConfig reload").Wrap(err)
+					}
+					return ptptesthelper.CheckProcessesUp(baseline, snapshot)
+				}, pkg.TimeoutIn5Minutes, time.Second).MustPassRepeatedly(3).Should(Succeed(),
+					"ts2phc did not stay UP with the retained restart count after GM PtpConfig re-apply")
+
+				By("Verifying the daemon pod was not replaced during the test")
+				finalPod := refreshDaemonPod(daemonPod)
+				Expect(string(finalPod.UID)).To(Equal(daemonPodUID),
+					"the daemon pod was replaced during the test, which resets process_restart_count")
+				Expect(ptptesthelper.PtpContainerID(finalPod)).To(Equal(daemonContainerID),
+					fmt.Sprintf("the %s container was restarted during the test, which resets process_restart_count",
+						pkg.PtpContainerName))
 			})
 		})
 
@@ -2875,8 +3022,8 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 		// phase has no fixed clockClass to assert (gmCapable is not forced here,
 		// only that the clock leaves Locked/6), so the two Locked states are
 		// verified via cloud events and the degraded state via metrics.
-		Context("BC clock class recovery after upstream link outage", Ordered, ContinueOnFailure, func() {
-			const eventTimeout = pkg.TimeoutIn5Minutes
+		Context("BC clock class recovery after upstream link outage", Ordered, func() {
+			eventTimeout := pkg.EventTimeout()
 			lockedStr := strconv.Itoa(int(fbprotocol.ClockClass6))
 			lockedCC := int(fbprotocol.ClockClass6)
 			var (
@@ -3178,169 +3325,22 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 				})
 			})
 
-			It("gpsd and gpspipe restart quickly updates process status metrics", func() {
+			It("gpsd and gpspipe restart after SIGTERM increments the process restart count", func() {
 				if fullConfig.PtpModeDiscovered != testconfig.TelcoGrandMasterClock {
 					Skip("test valid only for standalone TGM config")
 				}
 
-				By("Ensuring gpsd and gpspipe are running (process_status == 1)")
-				checkStatusByProcess(fullConfig, "gpsd", "1")
-				checkStatusByProcess(fullConfig, "gpspipe", "1")
+				pod := fullConfig.DiscoveredClockUnderTestPod
+				By("Restarting gpspipe while gpsd stays running")
+				gpspipeBaseline := ptptesthelper.CaptureProcessRestartBaselines(fullConfig, "gpspipe")
+				ptptesthelper.TerminateSingleProcessByPID(pod, "gpspipe")
+				ptptesthelper.WaitProcessRestartRecovery(pod, gpspipeBaseline, 30*time.Second)
 
-				By("Starting fast watchers to capture 1→0→1 flips while killing processes")
-				resultCh := make(chan string, 2)
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				go func() {
-					ok := watchProcessFlipOneZeroOne(fullConfig, "gpsd", 30*time.Second)
-					if ok {
-						resultCh <- "gpsd"
-					}
-				}()
-				go func() {
-					ok := watchProcessFlipOneZeroOne(fullConfig, "gpspipe", 30*time.Second)
-					if ok {
-						resultCh <- "gpspipe"
-					}
-				}()
-				time.Sleep(1 * time.Second) // Give watchers time to start
-				By("Killing gpsd and gpspipe to trigger restart while watchers are running")
-				_, _, killErr := pods.ExecCommand(
-					client.Client,
-					true,
-					fullConfig.DiscoveredClockUnderTestPod,
-					pkg.PtpContainerName,
-					[]string{"sh", "-c", "pkill -TERM gpsd || true; pkill -TERM gpspipe || true"},
-				)
-				Expect(killErr).To(BeNil(), "failed to kill gpsd/gpspipe")
-
-				seen := map[string]bool{"gpsd": false, "gpspipe": false}
-				for !seen["gpsd"] || !seen["gpspipe"] {
-					select {
-					case <-ctx.Done():
-						Fail("Timed out waiting for fast 1→0→1 metric flip for gpsd/gpspipe")
-						return
-					case name := <-resultCh:
-						seen[name] = true
-					}
-				}
-			})
-
-			It("Verify ts2phc clock state is not LOCKED after GM PtpConfig is deleted", func() {
-				By("Verifying ts2phc clock state is LOCKED")
-				checkClockStateForProcess(fullConfig, "ts2phc", "1")
-
-				Expect(testconfig.GlobalConfig.DiscoveredGrandMasterPtpConfig).NotTo(BeNil(),
-					"DiscoveredGrandMasterPtpConfig must not be nil")
-				gmConfigName := testconfig.GlobalConfig.DiscoveredGrandMasterPtpConfig.Name
-				savedGMConfig, getErr := client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Get(
-					context.Background(), gmConfigName, metav1.GetOptions{})
-				Expect(getErr).NotTo(HaveOccurred())
-
-				By(fmt.Sprintf("Deleting GM PtpConfig %s", gmConfigName))
-				err := client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Delete(
-					context.Background(), gmConfigName, metav1.DeleteOptions{})
-				Expect(err).NotTo(HaveOccurred())
-
-				DeferCleanup(func() {
-					By("Recreating GM PtpConfig after test")
-					Expect(restorePtpConfig(savedGMConfig)).To(Succeed())
-				})
-
-				// The daemon stops ts2phc and removes its process_status entry, but
-				// leaves stale clock_state/delay gauges registered. Wait on the
-				// process_status/config removal, which is the real teardown signal.
-				By("Waiting for ts2phc process to stop after GM PtpConfig deletion")
-				Eventually(func() bool {
-					buf, _, _ := pods.ExecCommand(client.Client, true,
-						fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName,
-						[]string{"curl", pkg.MetricsEndPoint})
-					metricsOutput := buf.String()
-					if !strings.Contains(metricsOutput, "# HELP") {
-						return false
-					}
-					configName, _, _ := getProcessConfigAndRestartCount(metricsOutput, "ts2phc")
-					return configName == ""
-				}, pkg.TimeoutIn5Minutes, pkg.Timeout10Seconds).Should(BeTrue(),
-					"Expected ts2phc process to stop after GM PtpConfig deletion")
-			})
-
-			It("Verify ts2phc metrics are cleaned up after GM PtpConfig delete and re-apply", func() {
-				Expect(testconfig.GlobalConfig.DiscoveredGrandMasterPtpConfig).NotTo(BeNil(),
-					"DiscoveredGrandMasterPtpConfig must not be nil")
-				gmConfigName := testconfig.GlobalConfig.DiscoveredGrandMasterPtpConfig.Name
-				savedGMConfig, getErr := client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Get(
-					context.Background(), gmConfigName, metav1.GetOptions{})
-				Expect(getErr).NotTo(HaveOccurred())
-
-				By("Ensuring ts2phc is running and recording its config file name and restart count")
-				var initialConfigName string
-				var initialRestartCount int
-				Eventually(func() bool {
-					buf, _, _ := pods.ExecCommand(client.Client, true,
-						fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName,
-						[]string{"curl", pkg.MetricsEndPoint})
-					initialConfigName, initialRestartCount, _ = getProcessConfigAndRestartCount(buf.String(), "ts2phc")
-					return initialConfigName != ""
-				}, pkg.TimeoutIn3Minutes, pkg.Timeout10Seconds).Should(BeTrue(),
-					"ts2phc process_status with config name not found in metrics")
-				fmt.Fprintf(GinkgoWriter, "Initial ts2phc config=%s, restart_count=%d\n",
-					initialConfigName, initialRestartCount)
-
-				By(fmt.Sprintf("Deleting GM PtpConfig %s", gmConfigName))
-				err := client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Delete(
-					context.Background(), gmConfigName, metav1.DeleteOptions{})
-				Expect(err).NotTo(HaveOccurred())
-
-				DeferCleanup(func() {
-					By("Ensuring GM PtpConfig is restored after test")
-					Expect(restorePtpConfig(savedGMConfig)).To(Succeed())
-				})
-
-				By("Waiting for ts2phc process to stop after deletion")
-				Eventually(func() bool {
-					buf, _, _ := pods.ExecCommand(client.Client, true,
-						fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName,
-						[]string{"curl", pkg.MetricsEndPoint})
-					metricsOutput := buf.String()
-					if !strings.Contains(metricsOutput, "# HELP") {
-						return false
-					}
-					configName, _, _ := getProcessConfigAndRestartCount(metricsOutput, "ts2phc")
-					return configName == ""
-				}, pkg.TimeoutIn5Minutes, pkg.Timeout10Seconds).Should(BeTrue(),
-					"ts2phc process did not stop after GM PtpConfig deletion")
-
-				By("Re-applying the same GM PtpConfig")
-				tempPtpConfig := savedGMConfig.DeepCopy()
-				tempPtpConfig.SetResourceVersion("")
-				tempPtpConfig.SetUID("")
-				tempPtpConfig.SetDeletionTimestamp(nil)
-				_, err = client.Client.PtpV1Interface.PtpConfigs(pkg.PtpLinuxDaemonNamespace).Create(
-					context.Background(), tempPtpConfig, metav1.CreateOptions{})
-				Expect(err).NotTo(HaveOccurred())
-
-				By("Waiting for ts2phc to come back up after re-apply")
-				var newConfigName string
-				var newRestartCount int
-				Eventually(func() bool {
-					buf, _, _ := pods.ExecCommand(client.Client, true,
-						fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName,
-						[]string{"curl", pkg.MetricsEndPoint})
-					newConfigName, newRestartCount, _ = getProcessConfigAndRestartCount(buf.String(), "ts2phc")
-					return newConfigName != ""
-				}, pkg.TimeoutIn5Minutes, pkg.Timeout10Seconds).Should(BeTrue(),
-					"ts2phc did not come back up after GM PtpConfig re-apply")
-				fmt.Fprintf(GinkgoWriter, "After re-apply: ts2phc config=%s, restart_count=%d\n",
-					newConfigName, newRestartCount)
-
-				By("Verifying config name is preserved and metrics are consistent after re-apply")
-				Expect(newConfigName).To(Equal(initialConfigName),
-					fmt.Sprintf("ts2phc config name should be preserved after re-apply, got %s (initial was %s)",
-						newConfigName, initialConfigName))
-				Expect(newRestartCount).To(BeNumerically(">=", initialRestartCount),
-					fmt.Sprintf("ts2phc restart count should continue after re-apply (not reset), got %d (initial was %d)",
-						newRestartCount, initialRestartCount))
+				By("Restarting gpsd and checking that gpspipe is also UP")
+				gpsdBaseline := ptptesthelper.CaptureProcessRestartBaselines(fullConfig, "gpsd")
+				ptptesthelper.TerminateSingleProcessByPID(pod, "gpsd")
+				// The gpspipe client can legitimately restart when gpsd goes away.
+				ptptesthelper.WaitProcessRestartRecovery(pod, gpsdBaseline, 30*time.Second, gpspipeBaseline...)
 			})
 
 		})
@@ -3878,6 +3878,40 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 					waitForGMClockClass(strconv.Itoa(int(fbprotocol.ClockClass6)))
 					waitForGMClockState("1")
 				})
+			})
+
+			It("Testing simulated T-GM FREERUN when PHC PPS is delayed and recovery", func() {
+				gmPod := getGMPod()
+				iface := simulatedGMTS2PhcInterface(fullConfig)
+				if iface == "" {
+					Skip("simulated T-GM profile has no ts2phc PHC interface")
+				}
+
+				available, err := netdevsimPHCDelayAvailable(gmPod, iface)
+				Expect(err).NotTo(HaveOccurred(), "could not check for netdevsim PHC delay support")
+				if !available {
+					Skip("netdevsim PHC does not expose extts_delay_ms")
+				}
+
+				By("Confirming the T-GM is initially locked")
+				waitForWPCGMReady(fullConfig)
+
+				By("Delaying T-GM PHC PPS events to 400 ms after each TAI second")
+				Expect(setNetdevsimPHCPPSDelay(gmPod, iface, 400)).To(Succeed())
+				DeferCleanup(func() {
+					if err := setNetdevsimPHCPPSDelay(gmPod, iface, 0); err != nil {
+						Fail(fmt.Sprintf("failed to clear netdevsim PHC PPS delay for %s: %v", iface, err))
+					}
+				})
+
+				By("Waiting for the T-GM to enter FREERUN after delayed PPS")
+				waitForGMClockClass(fullConfig, "248")
+
+				By("Removing the PHC PPS delay")
+				Expect(setNetdevsimPHCPPSDelay(gmPod, iface, 0)).To(Succeed())
+
+				By("Waiting for the T-GM to re-lock")
+				waitForWPCGMReady(fullConfig)
 			})
 		})
 
@@ -4885,8 +4919,157 @@ var _ = Describe("["+strings.ToLower(DesiredMode.String())+"-serial]", Serial, f
 			Expect(expectedTransitions).To(ContainElement(actual),
 				"Clock class transitions did not match an accepted order (raw: %v)", clockClassTransitions)
 		})
+
+		It("T-BC goes FREERUN when PHC PPS is delayed past the ts2phc poll window and recovers", func() {
+			if fullConfig.PtpModeDiscovered != testconfig.TelcoBoundaryClock {
+				Skip("test valid only for T-BC test config")
+			}
+
+			ptpConfig := (*ptpv1.PtpConfig)(fullConfig.DiscoveredClockUnderTestPtpConfig)
+			var ts2phcConf string
+			for _, profile := range ptpConfig.Spec.Profile {
+				if profile.Name != nil && ptphelper.QualifyProfileName(ptpConfig.Name, *profile.Name) == ptphelper.QualifyProfileName(ptpConfig.Name, "tbc-tr") && profile.Ts2PhcConf != nil {
+					ts2phcConf = *profile.Ts2PhcConf
+					break
+				}
+			}
+			iface := firstTS2PhcInterface(ts2phcConf)
+			if iface == "" {
+				Skip("T-BC receiver profile has no ts2phc PHC interface")
+			}
+
+			available, err := netdevsimPHCDelayAvailable(fullConfig.DiscoveredClockUnderTestPod, iface)
+			Expect(err).NotTo(HaveOccurred(), "could not check for netdevsim PHC delay support")
+			if !available {
+				Skip("netdevsim PHC does not expose extts_delay_ms")
+			}
+
+			nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
+			trCfgName, err := ptphelper.GetConfigForProfile(ptpConfig.Name, "tbc-tr", nil, &nodeName)
+			Expect(err).NotTo(HaveOccurred())
+			ttCfgName, err := ptphelper.GetConfigForProfile(ptpConfig.Name, "tbc-tt", nil, &nodeName)
+			Expect(err).NotTo(HaveOccurred())
+			trConfigName := strings.TrimPrefix(trCfgName, "/var/run/")
+
+			By("Confirming the T-BC is initially locked")
+			waitForTBCClockClass(fullConfig, trConfigName, ttCfgName, "6", pkg.TimeoutInterval2Seconds)
+
+			By("Delaying receiver PHC PPS events to 400 ms after each TAI second")
+			Expect(setNetdevsimPHCPPSDelay(fullConfig.DiscoveredClockUnderTestPod, iface, 400)).To(Succeed())
+			DeferCleanup(func() {
+				if err := setNetdevsimPHCPPSDelay(fullConfig.DiscoveredClockUnderTestPod, iface, 0); err != nil {
+					Fail(fmt.Sprintf("failed to clear netdevsim PHC PPS delay for %s: %v", iface, err))
+				}
+			})
+
+			By("Waiting for ts2phc poll monitoring to drive the T-BC to FREERUN")
+			waitForTBCClockClass(fullConfig, trConfigName, ttCfgName, "248", 200*time.Millisecond)
+
+			By("Removing the PHC PPS delay")
+			Expect(setNetdevsimPHCPPSDelay(fullConfig.DiscoveredClockUnderTestPod, iface, 0)).To(Succeed())
+
+			By("Waiting for the T-BC to re-lock after PPS timing is restored")
+			waitForTBCClockClass(fullConfig, trConfigName, ttCfgName, "6", pkg.TimeoutInterval2Seconds)
+		})
 	})
 })
+
+func simulatedGMTS2PhcInterface(fullConfig testconfig.TestConfig) string {
+	if fullConfig.DiscoveredGrandMasterPtpConfig == nil {
+		return ""
+	}
+	ptpConfig := (*ptpv1.PtpConfig)(fullConfig.DiscoveredGrandMasterPtpConfig)
+	for _, profile := range ptpConfig.Spec.Profile {
+		if profile.Ts2PhcConf != nil {
+			if iface := firstTS2PhcInterface(*profile.Ts2PhcConf); iface != "" {
+				return iface
+			}
+		}
+	}
+	return ""
+}
+
+func waitForGMClockClass(fullConfig testconfig.TestConfig, expected string) {
+	gmPod := getGMPod()
+	Eventually(func() bool {
+		buf, _, _ := pods.ExecCommand(client.Client, true, gmPod, pkg.PtpContainerName, []string{"curl", pkg.MetricsEndPoint})
+		return checkPtp4lClockClassInMetrics(buf.String(), expected)
+	}, pkg.TimeoutIn3Minutes, 2*time.Second).Should(BeTrue(),
+		fmt.Sprintf("Expected GM ptp4l clock class to reach %s", expected))
+}
+
+func firstTS2PhcInterface(config string) string {
+	sectionRe := regexp.MustCompile(`(?m)^\s*\[([^\]]+)\]\s*$`)
+	for _, match := range sectionRe.FindAllStringSubmatch(config, -1) {
+		iface := strings.TrimSpace(match[1])
+		if iface != "" && !strings.EqualFold(iface, "global") && !strings.EqualFold(iface, "nmea") {
+			return iface
+		}
+	}
+	return ""
+}
+
+// netdevsimPHCDelayAvailable reports whether the interface's mock PHC exposes
+// the optional extts_delay_ms injection control. The netdevsim mock PHC is
+// detected through its ptp device path (.../nsim_ptp/nsim_ptpN) rather than the
+// net driver name: the upstream-style netdevsim binds driver "netdevsim" but
+// the PCI-backed DKMS variant binds "fakepci", and a driver-name probe skips
+// the delayed-PPS tests on exactly the netdevsim setups that support them.
+func netdevsimPHCDelayAvailable(pod *v1core.Pod, iface string) (bool, error) {
+	const command = `set -eu
+iface="$1"
+for ptp in /sys/class/net/"$iface"/device/ptp/ptp*; do
+  [ -e "$ptp" ] || continue
+  case "$(readlink -f "$ptp")" in
+    */nsim_ptp/*) ;;
+    *) continue ;;
+  esac
+  attr="$(readlink -f "$ptp")/extts_delay_ms"
+  if [ -e "$attr" ]; then
+    echo present
+    exit 0
+  fi
+done
+echo missing`
+	stdout, stderr, err := pods.ExecCommand(client.Client, true, pod, pkg.PtpContainerName,
+		[]string{"sh", "-c", command, "sh", iface})
+	if err != nil {
+		return false, fmt.Errorf("failed to probe PHC delay control: %w (%s)", err, strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimSpace(stdout.String()) == "present", nil
+}
+
+// setNetdevsimPHCPPSDelay configures the mock PHC's per-device PPS delay.
+// The netdevsim mock PHC is detected through its ptp device path
+// (.../nsim_ptp/nsim_ptpN); see netdevsimPHCDelayAvailable for why the net
+// driver name cannot be used.
+func setNetdevsimPHCPPSDelay(pod *v1core.Pod, iface string, delayMS int) error {
+	if delayMS < 0 || delayMS > 900 {
+		return fmt.Errorf("PHC PPS delay %d ms is outside supported range 0..900", delayMS)
+	}
+	const command = `set -eu
+iface="$1"
+delay_ms="$2"
+for ptp in /sys/class/net/"$iface"/device/ptp/ptp*; do
+  [ -e "$ptp" ] || continue
+  case "$(readlink -f "$ptp")" in
+    */nsim_ptp/*) ;;
+    *) continue ;;
+  esac
+  attr="$(readlink -f "$ptp")/extts_delay_ms"
+  [ -e "$attr" ] || { echo "missing $attr" >&2; exit 1; }
+  printf '%s\n' "$delay_ms" > "$attr"
+  exit 0
+done
+echo "no netdevsim PHC found for interface $iface" >&2
+exit 1`
+	_, stderr, err := pods.ExecCommand(client.Client, true, pod, pkg.PtpContainerName,
+		[]string{"sh", "-c", command, "sh", iface, strconv.Itoa(delayMS)})
+	if err != nil {
+		return fmt.Errorf("failed to set PHC PPS delay to %d ms: %w (%s)", delayMS, err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
 
 func checkStabilityOfWPCGMUsingMetrics(fullConfig testconfig.TestConfig) {
 	checkProcessStatus(fullConfig, "1")
@@ -5189,11 +5372,22 @@ func getClockStateByProcess(metrics, process string) (string, bool) {
 	return "", false
 }
 
+// refreshPodOnNotFound re-resolves pod to the live daemon pod on its node when an
+// operation failed because the referenced pod no longer exists. Pods
+// referenced from a cached TestConfig can be deleted mid-suite (e.g. the
+// daemonset rolls when configuration is re-applied). Exec failures surface as
+// plain SPDY "error upgrading connection" errors that are not typed
+// *kerrors.StatusError, so a bare IsNotFound check never matches them; fall
+// back to the API server's "pods <name> not found" message embedded in the
+// error string.
 func refreshPodOnNotFound(pod *v1core.Pod, err error) {
 	if err == nil || pod == nil {
 		return
 	}
-	if !kerrors.IsNotFound(err) {
+	podNotFound := kerrors.IsNotFound(err) ||
+		(strings.Contains(err.Error(), "not found") &&
+			strings.Contains(err.Error(), pod.Name))
+	if !podNotFound {
 		return
 	}
 	nodeName := pod.Spec.NodeName
@@ -5201,6 +5395,9 @@ func refreshPodOnNotFound(pod *v1core.Pod, err error) {
 	newPod, refreshErr := ptphelper.GetPtpPodOnNode(nodeName)
 	if refreshErr != nil {
 		fmt.Fprintf(GinkgoWriter, "Failed to refresh pod for node %s: %v\n", nodeName, refreshErr)
+		return
+	}
+	if newPod.Name == pod.Name {
 		return
 	}
 	*pod = newPod
@@ -5228,10 +5425,7 @@ func checkProcessStatus(fullConfig testconfig.TestConfig, state string) {
 		openshift_ptp_process_status{config="ts2phc.0.config",node="cnfde22.ptp.lab.eng.bos.redhat.com",process="gpspipe"} 1
 		openshift_ptp_process_status{config="ts2phc.0.config",node="cnfde22.ptp.lab.eng.bos.redhat.com",process="ts2phc"} 1
 	*/
-	timeout := pkg.TimeoutIn5Minutes
-	if isProcessDelayed(fullConfig, "phc2sys") {
-		timeout = pkg.TimeoutIn10Minutes
-	}
+	timeout := pkg.TimeoutIn10Minutes
 	Eventually(func() ([]string, error) {
 		buf, _, err := pods.ExecCommand(client.Client, true, fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName, []string{"curl", pkg.MetricsEndPoint})
 		if err != nil {
@@ -5435,6 +5629,11 @@ func checkClockStateForProcessIfExported(fullConfig testconfig.TestConfig, proce
 }
 
 func checkClockStateForProcess(fullConfig testconfig.TestConfig, process string, state string) {
+	waitForClockStateForProcess(fullConfig, process, state, "0")
+}
+
+// An empty terminalState lets the clock converge without failing on an intermediate state.
+func waitForClockStateForProcess(fullConfig testconfig.TestConfig, process, state, terminalState string) {
 	/*
 		# TODO: Revisit this for 2 card as each card will have its own dpll and ts2phc processes
 		# TYPE openshift_ptp_clock_state gauge
@@ -5455,7 +5654,7 @@ func checkClockStateForProcess(fullConfig testconfig.TestConfig, process string,
 		if !found {
 			return "", fmt.Errorf("%s metric for process %s not found", metrics.OpenshiftPtpClockState, process)
 		}
-		failOnBadValue(value, state, "0", process+" clock state")
+		failOnBadValue(value, state, terminalState, process+" clock state")
 		return value, nil
 	}, pkg.TimeoutIn5Minutes, pkg.TimeoutInterval2Seconds).Should(Equal(state),
 		fmt.Sprintf("Expected %s clock state to be %s for GM", process, state))
@@ -5556,62 +5755,21 @@ func requireDiscoveryAfterRefresh(cfg *testconfig.TestConfig, wantMode testconfi
 	}
 }
 
-// getProcessConfigAndRestartCount parses the metrics output for a given process and returns
-// its config file name (from process_status with value 1) and restart count.
-func getProcessConfigAndRestartCount(metricsText, process string) (configName string, restartCount int, found bool) {
-	processFilter := fmt.Sprintf(`process="%s"`, process)
-	scanner := bufio.NewScanner(strings.NewReader(metricsText))
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.HasPrefix(line, metrics.OpenshiftPtpProcessStatus) && strings.Contains(line, processFilter) {
-			parts := strings.Fields(line)
-			if len(parts) == 2 && parts[1] == "1" {
-				start := strings.Index(line, `config="`) + len(`config="`)
-				end := strings.Index(line[start:], `"`)
-				if end > 0 {
-					configName = line[start : start+end]
-					found = true
-				}
-			}
-		}
-		if strings.HasPrefix(line, metrics.OpenshiftPtpProcessRestartCount) && strings.Contains(line, processFilter) {
-			parts := strings.Fields(line)
-			if len(parts) == 2 {
-				var parseErr error
-				restartCount, parseErr = strconv.Atoi(parts[1])
-				if parseErr != nil {
-					fmt.Fprintf(GinkgoWriter, "WARN: could not parse restart_count %q for process %s: %v\n", parts[1], process, parseErr)
-				}
-			}
-		}
-	}
-	return configName, restartCount, found
-}
-
-// verifyProcessRestartNoSocketErrors sends SIGTERM to the given PTP process, waits for a
-// 1→0→1 metric restart cycle, and asserts no event-socket errors appear in the daemon logs.
+// verifyProcessRestartNoSocketErrors sends SIGTERM to every instance of the
+// given PTP process, waits for each live baseline tuple to be UP again with
+// exactly one more counted restart, and asserts no event-socket errors appear
+// in the daemon logs.
 func verifyProcessRestartNoSocketErrors(fullConfig testconfig.TestConfig, process string) {
-	By(fmt.Sprintf("Verifying %s is running (process status == 1)", process))
-	checkStatusByProcess(fullConfig, process, "1")
+	By(fmt.Sprintf("Capturing the live %s baseline (status UP with restart count)", process))
+	baseline := ptptesthelper.CaptureProcessRestartBaselines(fullConfig, process)
 
 	beforeKill := time.Now()
-	time.Sleep(1 * time.Second)
 
-	By(fmt.Sprintf("Starting metric watcher and killing %s", process))
-	watchDone := make(chan bool, 1)
-	go func() {
-		watchDone <- watchProcessFlipOneZeroOne(fullConfig, process, 60*time.Second)
-	}()
-	time.Sleep(1 * time.Second)
+	By(fmt.Sprintf("Killing %s", process))
+	ptptesthelper.TerminateProcess(fullConfig.DiscoveredClockUnderTestPod, process)
 
-	_, _, err := pods.ExecCommand(client.Client, true,
-		fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName,
-		[]string{"sh", "-c", fmt.Sprintf("pkill -TERM %s || true", process)})
-	Expect(err).To(BeNil(), fmt.Sprintf("failed to kill %s", process))
-
-	By(fmt.Sprintf("Waiting for %s process_status 1→0→1 metric flip", process))
-	Eventually(watchDone, 60*time.Second, 1*time.Second).Should(Receive(BeTrue()),
-		fmt.Sprintf("%s did not complete 1→0→1 restart cycle", process))
+	By(fmt.Sprintf("Waiting for %s to be UP again with exactly one more restart", process))
+	ptptesthelper.WaitProcessRestartRecovery(fullConfig.DiscoveredClockUnderTestPod, baseline, 60*time.Second)
 
 	By("Checking daemon logs for socket errors after the kill")
 	time.Sleep(5 * time.Second)
@@ -5628,127 +5786,18 @@ func verifyProcessRestartNoSocketErrors(fullConfig testconfig.TestConfig, proces
 		fmt.Sprintf("unexpected socket errors in logs after %s kill: %v", process, socketErrMatches))
 }
 
-// isProcessDelayed checks if a process has delayed startup in the daemon logs
-func isProcessDelayed(fullConfig testconfig.TestConfig, process string) bool {
-	delayedMatches, err := pods.GetPodLogsRegex(
-		openshiftPtpNamespace,
-		fullConfig.DiscoveredClockUnderTestPod.Name,
-		pkg.PtpContainerName,
-		fmt.Sprintf(`Delaying %s startup`, process),
-		true, // fixed log text
-		2*time.Second,
-	)
-	if err != nil {
-		logrus.Warnf("Could not confirm delayed %s startup from pod logs; using 3-minute timeout: %v", process, err)
-	}
-	return len(delayedMatches) > 0
-}
-
 // checkStatusByProcess mirrors checkClockStateForProcess but for process status (1/0)
 func checkStatusByProcess(fullConfig testconfig.TestConfig, process string, state string) {
-	// Determine timeout based on whether process has delayed startup
-	timeout := pkg.TimeoutIn3Minutes
-	delayedStartup := false
-	if isProcessDelayed(fullConfig, process) {
-		By(fmt.Sprintf("%s has delayed startup, using extended timeout of 10 minutes", process))
-		timeout = 10 * time.Minute
-		delayedStartup = true
-	}
-
 	Eventually(func() string {
 		buf, _, _ := pods.ExecCommand(client.Client, true, fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName, []string{"curl", pkg.MetricsEndPoint})
 		retState, found := getProcessStatusByProcess(buf.String(), process)
 		if !found {
 			return ""
 		}
-		// With a delayed startup, a 0 status is a normal restart state; let
-		// the extended timeout elapse instead of failing on the first sample.
-		if !delayedStartup {
-			failOnBadValue(retState, state, "0", "process "+process+" status")
-		}
+		failOnBadValue(retState, state, "0", "process "+process+" status")
 		return retState
-	}, timeout, pkg.Timeout10Seconds).Should(Equal(state),
+	}, pkg.TimeoutIn10Minutes, pkg.Timeout10Seconds).Should(Equal(state),
 		fmt.Sprintf("Expected %s process status to be %s", process, state))
-}
-
-// watchProcessFlipOneZeroOne aggressively samples metrics to detect a fast 1→0→1 flip for a process.
-// It returns true if it observed 1, then 0, then 1 again in order within totalTimeout.
-func watchProcessFlipOneZeroOne(fullConfig testconfig.TestConfig, process string, totalTimeout time.Duration) bool {
-	deadline := time.Now().Add(totalTimeout)
-	sawOne := false
-	sawZero := false
-
-	// Collect many samples per exec to avoid missing brief flips
-	const samplesPerChunk = 120
-	const sampleDelimiter = "__SAMPLE_END__"
-
-	for time.Now().Before(deadline) {
-		cmd := fmt.Sprintf(`for i in $(seq 1 %d); do curl -s %s; echo %s; done`, samplesPerChunk, pkg.MetricsEndPoint, sampleDelimiter)
-		buf, _, _ := pods.ExecCommand(client.Client, true, fullConfig.DiscoveredClockUnderTestPod, pkg.PtpContainerName, []string{"sh", "-c", cmd})
-
-		scanner := bufio.NewScanner(strings.NewReader(buf.String()))
-		foundThisSample := false
-		valueThisSample := ""
-		restartHappened := false
-		commitSample := func() bool {
-			current := "0" // default to 0 if metric line missing in this sample
-			if foundThisSample {
-				current = valueThisSample
-			}
-			if current == "1" {
-				if !sawOne {
-					sawOne = true
-				} else if sawZero {
-					return true
-				}
-			} else if current == "0" {
-				if sawOne {
-					sawZero = true
-				}
-			}
-			if restartHappened && sawOne {
-				return true
-			}
-			foundThisSample = false
-			valueThisSample = ""
-			return false
-		}
-
-		for scanner.Scan() {
-			line := scanner.Text()
-			if line == sampleDelimiter {
-				if commitSample() {
-					return true
-				}
-				continue
-			}
-			if strings.HasPrefix(line, "openshift_ptp_process_restart_count") && strings.Contains(line, fmt.Sprintf(`process="%s"`, process)) {
-				parts := strings.Fields(line)
-				if len(parts) == 2 {
-					// Any increment indicates a restart happened during this observation window
-					restartHappened = true
-				}
-				continue
-			}
-			if strings.HasPrefix(line, metrics.OpenshiftPtpProcessStatus) && strings.Contains(line, fmt.Sprintf(`process="%s"`, process)) {
-				parts := strings.Fields(line)
-				if len(parts) != 2 {
-					continue
-				}
-				foundThisSample = true
-				valueThisSample = parts[1]
-			}
-		}
-		// Commit last partial sample if any content was seen without a delimiter
-		if foundThisSample {
-			if commitSample() {
-				return true
-			}
-		}
-
-		time.Sleep(10 * time.Millisecond)
-	}
-	return false
 }
 
 func checkPTPNMEAStatus(fullConfig testconfig.TestConfig, expectedState string) {
@@ -5823,6 +5872,45 @@ func killTs2phcInBackground(stopChan chan struct{}, fullConfig testconfig.TestCo
 			time.Sleep(2 * time.Millisecond) // Keep hammering every 2 ms
 		}
 	}
+}
+
+// waitForTBCClockClass waits for the receiver's clock class. Config-labeled
+// metrics identify the receiver directly; older node-level metrics fall back
+// to querying the T-BC transmitter's propagated clock class via PMC.
+func waitForTBCClockClass(fullConfig testconfig.TestConfig, configName, pmcConfigName, expectedClass string, pollInterval time.Duration) {
+	Eventually(func() bool {
+		buf, _, err := pods.ExecCommand(client.Client, true, fullConfig.DiscoveredClockUnderTestPod,
+			pkg.PtpContainerName, []string{"curl", pkg.MetricsEndPoint})
+		if err != nil {
+			refreshPodOnNotFound(fullConfig.DiscoveredClockUnderTestPod, err)
+			return false
+		}
+		nodeName := fullConfig.DiscoveredClockUnderTestPod.Spec.NodeName
+		noConfigMetric := false
+		for _, line := range strings.Split(buf.String(), "\n") {
+			matches := clockClassRe.FindStringSubmatch(line)
+			if matches == nil || matches[1] != nodeName || matches[2] != "ptp4l" {
+				continue
+			}
+			if strings.Contains(line, `config="`) {
+				if strings.Contains(line, `config="`+configName+`"`) && matches[3] == expectedClass {
+					return true
+				}
+				continue
+			}
+			noConfigMetric = true
+		}
+		if noConfigMetric {
+			clockClass, err := ptptesthelper.GetClockClassViaPMC(fullConfig, pmcConfigName)
+			if err != nil {
+				fmt.Fprintf(GinkgoWriter, "T-BC PMC clock class check for %s failed: %v\n", pmcConfigName, err)
+				return false
+			}
+			return strconv.Itoa(clockClass) == expectedClass
+		}
+		return false
+	}, pkg.TimeoutIn3Minutes, pollInterval).Should(BeTrue(),
+		fmt.Sprintf("T-BC receiver config %s should report clock class %s (PMC fallback config %s)", configName, expectedClass, pmcConfigName))
 }
 
 func waitForClockClass(fullConfig testconfig.TestConfig, expectedState string) {
@@ -6258,12 +6346,79 @@ func waitForClockClassViaEvent(subs event.Subscriptions, iface string, cc int, t
 	waitForClockClassViaEvents(subs, cc, timeout, time.Time{}, iface)
 }
 
+// ptpOperatorVersionAtLeast reports whether the deployed PTP operator is at
+// least minVersion. A failed lookup is not treated as a confirmed older
+// operator: IsPTPOperatorVersionAtLeast assumes the check passes when the
+// version cannot be read, so version-specific assertions still run.
+func ptpOperatorVersionAtLeast(minVersion string) bool {
+	return ptphelper.IsPTPOperatorVersionAtLeast(minVersion)
+}
+
+// clockClassEventIfaces extracts the interface names from a clock-class event's
+// ResourceAddress keys (/cluster/node/<node>/<iface>/master/clock-class).
+func clockClassEventIfaces(values exports.StoredEventValues) []string {
+	// Match the trailing /master/clock-class segment. The node name itself can
+	// be "master", so searching for the first "master" segment is ambiguous.
+	const marker = "/master/clock-class"
+	seen := make(map[string]struct{})
+	for key := range values {
+		idx := strings.LastIndex(key, marker)
+		if idx < 0 {
+			continue
+		}
+		prefix := strings.TrimSuffix(key[:idx], "/")
+		iface := prefix[strings.LastIndex(prefix, "/")+1:]
+		if iface != "" {
+			seen[iface] = struct{}{}
+		}
+	}
+	ifaces := make([]string, 0, len(seen))
+	for iface := range seen {
+		ifaces = append(ifaces, iface)
+	}
+	sort.Strings(ifaces)
+	return ifaces
+}
+
 func waitForClockClassViaEvents(subs event.Subscriptions, cc int, timeout time.Duration, since time.Time, ifaces ...string) {
 	pending := slices.Clone(ifaces)
+	// A daemon that publishes kernel interface names where the event API
+	// expects the PHC alias will never satisfy this wait. Detect it from the
+	// first event and fail after a short grace period instead of burning the
+	// full timeout, which is minutes long.
+	rawExpected := make(map[string]string, len(ifaces))
+	for _, iface := range ifaces {
+		if alias := pkg.GetAliasValue(iface); alias != iface {
+			rawExpected[iface] = alias
+		}
+	}
+	unexpected := make(map[string]struct{})
+	var mismatchTimer *time.Timer
+	var mismatch <-chan time.Time
+	defer func() {
+		if mismatchTimer != nil {
+			mismatchTimer.Stop()
+		}
+	}()
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	for len(pending) > 0 {
 		select {
+		case <-mismatch:
+			names := make([]string, 0, len(unexpected))
+			for name := range unexpected {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			want := make([]string, 0, len(ifaces))
+			for _, iface := range ifaces {
+				want = append(want, pkg.GetAliasValue(iface))
+			}
+			Fail(fmt.Sprintf(
+				"clockClass %d events use interface names [%s]; expected [%s] (PtpConfig names: [%s]). "+
+					"The daemon must publish PHC aliases in event ResourceAddress values.",
+				cc, strings.Join(names, ", "), strings.Join(want, ", "), strings.Join(ifaces, ", ")))
+			return
 		case <-deadline.C:
 			Fail(fmt.Sprintf("Timed out waiting for clockClass %d on %s via cloud events", cc, strings.Join(pending, ", ")))
 			return
@@ -6283,8 +6438,17 @@ func waitForClockClassViaEvents(subs event.Subscriptions, cc int, timeout time.D
 				}
 			}
 			if res, ok := processEvent(ptpEvent.PtpClockClassChange, ev); ok {
+				for _, observed := range clockClassEventIfaces(res.Values) {
+					if _, ok := rawExpected[observed]; ok {
+						unexpected[observed] = struct{}{}
+					}
+				}
+				if len(unexpected) > 0 && mismatchTimer == nil {
+					mismatchTimer = time.NewTimer(15 * time.Second)
+					mismatch = mismatchTimer.C
+				}
 				pending = slices.DeleteFunc(pending, func(iface string) bool {
-					raw, _ := event.ValueByInterfaceAndDataType(res.Values, iface, "metric")
+					raw, _ := event.ValueByInterfaceAndDataType(res.Values, pkg.GetAliasValue(iface), "metric")
 					if v, ok := raw.(float64); ok {
 						if int(v) == cc {
 							fmt.Fprintf(GinkgoWriter, "ClockClass %d on %s observed via cloud events\n", cc, iface)
@@ -6470,6 +6634,18 @@ func waitForOsClockSyncState(ch <-chan exports.StoredEvent, expected ptpEvent.Sy
 	}
 }
 
+// drainOsClockSyncState discards any events already queued for the subscriber
+// so a stale pre-outage state cannot satisfy a post-outage wait.
+func drainOsClockSyncState(ch <-chan exports.StoredEvent) {
+	for {
+		select {
+		case <-ch:
+		default:
+			return
+		}
+	}
+}
+
 // correlatePhc2sysReverseSync best-effort checks daemon logs for reverse-sync
 // signals after an outage. Hard assertions remain on CLOCK_REALTIME metrics/events.
 func correlatePhc2sysReverseSync(pod *v1core.Pod, since time.Time) {
@@ -6531,11 +6707,13 @@ func startBCClockClassEvents(monitorCtx context.Context, nodeName string, replay
 		ctx.available = true
 	}
 	if ctx.available && replayInitial {
+		// GNSS is not part of the BC clockClass path and is absent on a BC-only
+		// config, so requiring it stalled the replay for the whole timeout and
+		// delayed the initial clockClass/state events the wait needs.
 		missing, pushErr := event.PushInitialEvents([]string{
-			string(ptpEvent.GnssStateChange),
 			string(ptpEvent.PtpClockClassChange),
 			string(ptpEvent.PtpStateChange),
-		}, 60*time.Second)
+		}, 30*time.Second)
 		if pushErr != nil {
 			logrus.Warnf("PushInitialEvents failed: %v", pushErr)
 		} else if len(missing) > 0 {

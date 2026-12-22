@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -234,7 +233,6 @@ func (a *PublisherAPI) PTPLockState(ctx context.Context, resource, iface string)
 
 // Shared-PHC interfaces can use the daemon's masked port alias in standalone
 // proxy payloads (ens4f2 -> ens4fx); IPC payloads use the interface itself.
-var ptpInterfaceAlias = regexp.MustCompile(`^(.+?)(\d+)(?:np\d+)?(\..+)?$`)
 
 func ptpNotificationState(body []byte, resource, iface string) (string, error) {
 	var notification struct {
@@ -250,10 +248,7 @@ func ptpNotificationState(body []byte, resource, iface string) (string, error) {
 		notification.Type != string(ptp.PtpStateChange) {
 		return "", fmt.Errorf("unexpected PTP notification source %q or type %q", notification.Source, notification.Type)
 	}
-	alias := iface
-	if matches := ptpInterfaceAlias.FindStringSubmatch(iface); len(matches) == 4 {
-		alias = matches[1] + "x" + matches[3]
-	}
+	alias := pkg.GetAliasValue(iface)
 	for _, value := range notification.Data.Values {
 		if value.DataType != cneevent.NOTIFICATION ||
 			(value.Resource != nodeResource+"/"+iface+"/master" && value.Resource != nodeResource+"/"+alias+"/master") {
