@@ -1,11 +1,11 @@
 # CEPv2 secure event deployment
 
 The initial upstream merge and release 5.1 default to unsecured event APIs.
-Use `SECURED=true` to enable full mTLS and bearer-token authentication through
-TokenReview. The Makefile renders the corresponding operator environment setting.
+Use `ENABLE_EVENT_AUTH=true` to enable full mTLS and bearer-token authentication
+through TokenReview.
 
 ```sh
-make deploy SECURED=true \
+make deploy ENABLE_EVENT_AUTH=true \
   IMG=quay.io/your-account/ptp-operator:dev \
   LINUXPTP_DAEMON_IMAGE=quay.io/your-account/linuxptp-daemon:dev \
   SIDECAR_EVENT_IMAGE=quay.io/your-account/cloud-event-proxy:dev
@@ -88,6 +88,17 @@ the existing CEPv1 paths and JSON security options. TLS version and cipher suite
 come from the cluster TLS profile. Provision serving certificates through Service
 CA and client certificates separately. Restart the standalone consumer when its
 own certificate or trust files change.
+
+### Consumer image
+
+The secured consumer requires the `--auth-config` flag, which is only
+available in the binary built from
+[redhat-cne/event-consumer](https://github.com/redhat-cne/event-consumer).
+The `quay.io/redhat-cne/cloud-event-consumer:latest` image published by
+the cloud-event-proxy CI (`examples/consumer.Dockerfile`) does **not**
+include this flag. The netdevsim CI builds the consumer from
+event-consumer source automatically; set `CONSUMER_IMG` and
+`EVENT_CONSUMER_REF` to override (see `test/README.md`).
 
 Validate with `CGO_ENABLED=0 go test ./controllers ./pkg/apply ./pkg/eventauth` and
 `CGO_ENABLED=0 make bundle-check`. Cluster testing is still required before merge.

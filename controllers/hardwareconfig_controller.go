@@ -95,17 +95,25 @@ func (r *HardwareConfigReconciler) syncHardwareConfigStatus(ctx context.Context,
 		return nil
 	}
 
+	// Preserve source initialization results for nodes that remain matched.
+	existingSources := make(map[string][]ptpv2alpha1.SourceStatus, len(hardwareConfig.Status.MatchedNodes))
+	for _, matchedNode := range hardwareConfig.Status.MatchedNodes {
+		existingSources[matchedNode.NodeName] = matchedNode.Sources
+	}
+
 	// Find nodes that have been recommended the related PTP profile
 	var matchedNodes []ptpv2alpha1.MatchedNode
 	for _, ptpConfig := range ptpConfigList.Items {
 		for _, match := range ptpConfig.Status.MatchList {
 			if match.Profile != nil && relatedProfileMatches(*match.Profile, hardwareConfig.Spec.RelatedPtpProfileName, ptpConfig.Name) {
 				if match.NodeName != nil {
+					nodeName := *match.NodeName
 					matchedNodes = append(matchedNodes, ptpv2alpha1.MatchedNode{
-						NodeName:   *match.NodeName,
+						NodeName:   nodeName,
 						PtpProfile: hardwareConfig.Spec.RelatedPtpProfileName,
+						Sources:    existingSources[nodeName],
 					})
-					reqLogger.Info("Found matching node", "node", *match.NodeName, "ptpProfile", hardwareConfig.Spec.RelatedPtpProfileName)
+					reqLogger.Info("Found matching node", "node", nodeName, "ptpProfile", hardwareConfig.Spec.RelatedPtpProfileName)
 				}
 			}
 		}

@@ -863,7 +863,8 @@ type HardwareConfigStatus struct {
 	// based on PTP profile recommendations
 	MatchedNodes []MatchedNode `json:"matchedNodes,omitempty" yaml:"matchedNodes,omitempty"`
 
-	// Sources contains results of the source initialization
+	// Sources contains results of the source initialization.
+	// Deprecated: Use MatchedNode.Sources instead.
 	Sources []SourceStatus `json:"sources,omitempty" yaml:"sources,omitempty"`
 }
 
@@ -874,6 +875,9 @@ type MatchedNode struct {
 
 	// PtpProfile is the PTP profile that was recommended for this node
 	PtpProfile string `json:"ptpProfile" yaml:"ptpProfile"`
+
+	// Sources contains results of the source initialization for this node
+	Sources []SourceStatus `json:"sources,omitempty" yaml:"sources,omitempty"`
 }
 
 // SourceStatus represents the initialization results of a given behavior source

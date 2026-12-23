@@ -4,7 +4,12 @@ ENV GOMAXPROCS=16
 
 RUN git clone -b main https://github.com/k8snetworkplumbingwg/linuxptp-daemon.git  /go/src/github.com/k8snetworkplumbingwg/linuxptp-daemon
 
-RUN make clean && make -j 16
+# Optional Go build tags, forwarded to the daemon build. Empty by default so
+# normal images are unaffected; pass --build-arg GO_BUILD_TAGS=pprof (e.g. via
+# PODMAN_BUILD_ARGS) to build a profiling-enabled image (linuxptp-daemon
+# pkg/profiling).
+ARG GO_BUILD_TAGS=
+RUN make clean && make GO_BUILD_TAGS="${GO_BUILD_TAGS}" -j 16
 
 FROM quay.io/centos/centos:stream9
 COPY --from=daemon-builder /go/src/github.com/k8snetworkplumbingwg/linuxptp-daemon/bin/cloud-event-proxy /usr/local/bin/

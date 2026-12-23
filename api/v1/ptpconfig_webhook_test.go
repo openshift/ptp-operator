@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	v1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -61,6 +62,24 @@ func newTestPtpConfigWithSettings(settings map[string]string) *PtpConfig {
 				{
 					Name:        &profileName,
 					PtpSettings: settings,
+				},
+			},
+		},
+	}
+}
+
+func newTestPtpConfigWithPlugins(plugins map[string]*v1.JSON) *PtpConfig {
+	profileName := "test-profile"
+	return &PtpConfig{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-ptpconfig",
+			Namespace: "openshift-ptp",
+		},
+		Spec: PtpConfigSpec{
+			Profile: []PtpProfile{
+				{
+					Name:    &profileName,
+					Plugins: plugins,
 				},
 			},
 		},
@@ -222,6 +241,65 @@ func TestPtpConfigValidator_PtpSettingsRejected(t *testing.T) {
 
 			_, err := validator.ValidateCreate(ctx, ptpConfig)
 			assert.Error(t, err)
+		})
+	}
+}
+
+func TestPtpConfigValidator_NICPlugin(t *testing.T) {
+	validator := &ptpConfigValidator{}
+	ctx := context.Background()
+
+	tests := []struct {
+		name    string
+		cfgMsg  string
+		wantErr bool
+	}{
+		// valid
+		{"rate 0 (min boundary)", "CFG-MSG,1,38,0", false},
+		{"rate 255 (max boundary)", "CFG-MSG,1,38,255", false},
+		{"rate 248 (normal)", "CFG-MSG,1,38,248", false},
+		{"all fields at max", "CFG-MSG,255,255,255", false},
+		{"all fields at zero", "CFG-MSG,0,0,0", false},
+		{"non-CFG-MSG arg ignored", "MON-HW", false},
+		{"CFG-HW arg ignored", "CFG-HW-ANT_CFG_VOLTCTRL,1", false},
+
+		// invalid
+		{"rate 256 (one over max)", "CFG-MSG,1,38,256", true},
+		{"negative rate", "CFG-MSG,1,38,-1", true},
+		{"class out of range", "CFG-MSG,999,38,1", true},
+		{"id out of range", "CFG-MSG,1,300,1", true},
+		{"non-numeric rate", "CFG-MSG,1,38,abc", true},
+		{"too few fields", "CFG-MSG,1,38", true},
+		{"too many fields", "CFG-MSG,1,38,1,2", true},
+		{"empty after prefix", "CFG-MSG,", true},
+	}
+
+	const nicPluginTemplate = `{"ublxCmds":[{"args":["-P","29.20","-p","%s"]}]}`
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ptpConfigOld := newTestPtpConfigWithSettings(nil)
+			ptpConfig := newTestPtpConfigWithPlugins(map[string]*v1.JSON{
+				"e810": {
+					Raw: fmt.Appendf(nil, nicPluginTemplate, tc.cfgMsg),
+				},
+			})
+
+			warnings, err := validator.ValidateCreate(ctx, ptpConfig)
+			if tc.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+				assert.Empty(t, warnings)
+			}
+
+			warnings, err = validator.ValidateUpdate(ctx, ptpConfigOld, ptpConfig)
+			if tc.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+				assert.Empty(t, warnings)
+			}
 		})
 	}
 }

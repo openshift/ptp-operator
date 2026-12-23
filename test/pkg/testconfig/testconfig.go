@@ -824,6 +824,12 @@ func createPtpConfigurations(ctx context.Context) error {
 		} else {
 			ptphelper.NormalizeL2IntegratedGnssNICsForTelcoGM()
 		}
+	} else if GlobalConfig.PtpModeDesired == TelcoBoundaryClock &&
+		ptphelper.IsGnssSimConfigured() {
+		// T-BC now uses the current WPC T-GM placement (worker2) on netdevsim.
+		// The sim overlay supplies the per-interface WPC/GNSS caps for the CUT
+		// and GM NICs; no behavior change for TGM/TGMBC.
+		ptphelper.ApplyIntegratedGnssSimWPCPCIOverlay()
 	}
 
 	if GlobalConfig.PtpModeDesired != Discovery {
@@ -910,6 +916,63 @@ func CreatePtpConfigurationsWithRetryContext(ctx context.Context, maxAttempts in
 		break
 	}
 	return last
+}
+
+// ErrNoTopologySolution wraps a CreatePtpConfigurations failure that is caused by
+// the cluster topology not admitting the requested scenario (no L2/role solution),
+// as opposed to an operator/API/apply failure. Ginkgo callers Skip on this and
+// Fail on everything else; non-test callers can treat it as a soft failure.
+type ErrNoTopologySolution struct{ Err error }
+
+func (e *ErrNoTopologySolution) Error() string { return e.Err.Error() }
+func (e *ErrNoTopologySolution) Unwrap() error { return e.Err }
+
+// SetupPtpScenario performs the scenario deployment that the conformance suite's
+// ordered BeforeAll runs, with no Ginkgo/Gomega assertions of its own: it creates
+// the PtpConfigs (with retry), discovers the full config, and — unless in Discovery
+// mode — restarts the daemon so it picks up the new config. It returns the
+// discovered TestConfig (including DiscoveredClockUnderTestPod, the clock under
+// test) or an error.
+// Note: RestartPTPDaemon uses Gomega, so a fail handler must be registered before
+// calling this (Ginkgo registers one automatically; standalone callers must call
+// gomega.RegisterFailHandler).
+func SetupPtpScenario(retries int) (TestConfig, error) {
+	if err := CreatePtpConfigurationsWithRetry(retries); err != nil {
+		if strings.Contains(err.Error(), "no solution found") ||
+			strings.Contains(err.Error(), "no T-BC solution found") {
+			return TestConfig{Status: DiscoveryFailureStatus}, &ErrNoTopologySolution{Err: err}
+		}
+		return TestConfig{Status: DiscoveryFailureStatus}, fmt.Errorf("could not create a ptp config: %w", err)
+	}
+
+	fullConfig := GetFullDiscoveredConfig(pkg.PtpLinuxDaemonNamespace, false)
+	if fullConfig.Status != DiscoverySuccessStatus {
+		return fullConfig, fmt.Errorf("ptpconfigs were not properly discovered; check that "+
+			"the ptpconfig has a %s label only in the recommend section (no node section) and "+
+			"that the node running the clock under test is labeled with %s",
+			pkg.PtpClockUnderTestNodeLabel, pkg.PtpClockUnderTestNodeLabel)
+	}
+
+	if fullConfig.PtpModeDesired != Discovery {
+		ptphelper.RestartPTPDaemon()
+		// RestartPTPDaemon deletes and recreates the daemon pods, so the pod
+		// captured by the discovery above is stale. Re-discover (forceUpdate) so
+		// DiscoveredClockUnderTestPod points at the live pod, which matters for
+		// callers that act on the pod by name (exec, port-forward). forceUpdate
+		// re-reads the deployed PtpConfigs and pods; it does not re-run L2
+		// discovery.
+		fullConfig = GetFullDiscoveredConfig(pkg.PtpLinuxDaemonNamespace, true)
+		if fullConfig.Status != DiscoverySuccessStatus {
+			return fullConfig, fmt.Errorf("ptpconfigs were not properly discovered after daemon restart")
+		}
+	}
+
+	if fullConfig.DiscoveredClockUnderTestPod == nil {
+		return fullConfig, fmt.Errorf("DiscoveredClockUnderTestPod is nil - check that the node "+
+			"is labeled with %s", pkg.PtpClockUnderTestNodeLabel)
+	}
+
+	return fullConfig, nil
 }
 
 func initAndSolveProblems() {

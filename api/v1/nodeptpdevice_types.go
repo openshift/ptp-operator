@@ -253,6 +253,10 @@ type NodePtpDeviceStatus struct {
 	// +optional
 	BaseBoardInfo *BaseBoardInfo `json:"baseBoardInfo,omitempty"`
 
+	// OscillatorModel is the oscillator module part number detected by linuxptp-daemon.
+	// +optional
+	OscillatorModel string `json:"oscillatorModel,omitempty"`
+
 	// Sync contains the current PTP synchronization snapshot for this node.
 	// Updated by the linuxptp-daemon on state transitions and periodic heartbeats.
 	// +optional
